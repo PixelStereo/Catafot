@@ -1,0 +1,4 @@
+[submodule "third_party/pxs-qt"]
+	path = third_party/pxs-qt
+	url = https://github.com/PixelStereo/pxs-qt.git
+	branch = main
