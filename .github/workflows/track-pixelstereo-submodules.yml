@@ -1,0 +1,22 @@
+name: Track PixelStereo submodules
+on:
+  workflow_dispatch:
+    inputs:
+      dependency:
+        description: Dependency to check for a validated update
+        required: true
+        type: choice
+        options: [pxs-qt]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    uses: PixelStereo/pxs-core/.github/workflows/propose-submodule-update.yml@main
+    with:
+      dependency: ${{ inputs.dependency }}
+    secrets:
+      PXS_DEPENDENCY_APP_PRIVATE_KEY: ${{ secrets.PXS_DEPENDENCY_APP_PRIVATE_KEY }}
