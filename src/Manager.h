@@ -16,6 +16,7 @@
 #include <pxs/OutputsPanel.h>
 #include <pxs/Timecode.h>
 
+#include <QApplication>
 #include <QAudioDevice>
 #include <QAudioSource>
 #include <QCheckBox>
