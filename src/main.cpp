@@ -1,4 +1,4 @@
-// Lookoutix: the Device Manager of pxs-qt, as an application. See Manager.h.
+// Catafot: the Device Manager of pxs-qt, as an application. See Manager.h.
 #include "Manager.h"
 
 #include <pxs/Theme.h>
@@ -13,19 +13,20 @@
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
-    app.setApplicationName(QStringLiteral("Lookoutix"));
+    app.setApplicationName(QStringLiteral("Catafot"));
+    app.setApplicationDisplayName(QStringLiteral(CATAFOT_NAME));
     pxs::apply(app, pxs::graphite());
     ignoreWheelOnFields(&app); // the wheel scrolls, it never changes a value
 
-    pxs::devices::Devices devices(QStringLiteral("Lookoutix"));
+    pxs::devices::Devices devices(QStringLiteral("Catafot"));
     pxs::dmx::Sender sender;
     Manager manager(devices, sender);
-    manager.setWindowTitle(QStringLiteral("Lookoutix"));
+    manager.setWindowTitle(QStringLiteral(CATAFOT_NAME));
     manager.resize(1100, 700);
 
     // What was made by hand is kept: the devices and the DMX outputs
     QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation));
-    const QString file = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/lookoutix.json");
+    const QString file = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/catafot.json");
     QFile in(file);
     if (in.open(QIODevice::ReadOnly)) {
         const QJsonObject o = QJsonDocument::fromJson(in.readAll()).object();
@@ -34,7 +35,7 @@ int main(int argc, char **argv)
         manager.setOutputs(outputs);
         devices.fromJson(o.value("registry").toObject());
     }
-    devices.setApplicationMidi(QStringLiteral("Lookoutix")); // its own ports for others to see: "Lookoutix Midi In" / "Out"
+    devices.setApplicationMidi(QStringLiteral("Catafot")); // its own ports for others to see: "Catafot Midi In" / "Out"
     QTimer save;
     save.setSingleShot(true);
     save.setInterval(500);

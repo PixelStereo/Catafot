@@ -1,0 +1,215 @@
+name: Desktop builds
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Release files are named Catafot-<os>-<arch>-<tag><suffix> (pxs-qt, docs/conventions.md);
+# a build that is not a release says "dev" in place of the tag.
+jobs:
+  macos:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-latest, arch: arm64 }
+          - { runner: macos-15-intel, arch: x64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, submodules: recursive }
+      - uses: jurplel/install-qt-action@v4
+        with: { version: '6.9.3', arch: clang_64, modules: qtmultimedia qtwebsockets, cache: true }
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 4
+      - name: Package and smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          app_name=$(jq -r .name build/application.json)
+          tag=dev; if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
+          archive="dist/Catafot-macos-${{ matrix.arch }}-$tag.zip"
+          scripts=third_party/pxs-qt/scripts
+          cp LICENSE "build/$app_name.app/Contents/Resources/" 2>/dev/null || true
+          "$scripts/package-macos.sh" build/application.json build "$archive"
+          ditto -x -k "$archive" "$RUNNER_TEMP/smoke"
+          codesign --verify --deep --strict "$RUNNER_TEMP/smoke/$app_name.app"
+          QT_QPA_PLATFORM=offscreen PATH=/usr/bin:/bin "$RUNNER_TEMP/smoke/$app_name.app/Contents/MacOS/$app_name" --check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Catafot-macOS-${{ matrix.arch }}
+          path: dist/Catafot-macos-*.zip
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, submodules: recursive }
+      - uses: jurplel/install-qt-action@v4
+        with: { version: '6.9.3', arch: win64_msvc2022_64, modules: qtmultimedia qtwebsockets, cache: true }
+      - uses: ilammy/msvc-dev-cmd@v1
+        with: { arch: x64 }
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel 4
+      - name: Installer and smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path dist/package -Force | Out-Null
+          $app = Get-Content build/application.json -Raw | ConvertFrom-Json
+          $appName = $app.name
+          $tag = 'dev'; if ($env:GITHUB_REF_TYPE -eq 'tag') { $tag = $env:GITHUB_REF_NAME }
+          $setup = Join-Path $PWD "dist/Catafot-windows-x64-$tag-Setup.exe"
+          $exe = (Get-ChildItem build -Recurse -Filter "$appName.exe" | Select-Object -First 1).FullName
+          Copy-Item $exe dist/package/
+          windeployqt --release --multimedia --no-compiler-runtime "dist/package/$appName.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item LICENSE dist/package/
+          # The Visual C++ runtime next to the executable: nothing else to install
+          $crt = Get-ChildItem (Join-Path $env:VCToolsRedistDir "x64") -Directory -Filter "Microsoft.VC*.CRT" | Select-Object -First 1
+          if (!$crt) { throw "Microsoft Visual C++ runtime DLLs are missing" }
+          Copy-Item (Join-Path $crt.FullName "*.dll") dist/package/ -Force
+          foreach ($file in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")) {
+            if (!(Test-Path "dist/package/$file")) { throw "Missing Windows runtime: $file" }
+          }
+          if (!(Get-ChildItem dist/package -Recurse -File -Filter qwindows.dll)) { throw "Missing Qt Windows platform plugin" }
+          choco install nsis --yes --no-progress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $compiler = Join-Path ${env:ProgramFiles(x86)} "NSIS/makensis.exe"
+          & $compiler "/DPRODUCT=Catafot" "/DAPP_VERSION=$($app.version)" "/DAPP_EXE=$appName.exe" "/DPAYLOAD=$PWD\dist\package" "/DOUTPUT=$setup" third_party/pxs-qt/packaging/windows.nsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Installed in a clean folder, then started
+          $clean = Join-Path $env:RUNNER_TEMP "Catafot installed"
+          $installer = Start-Process -FilePath $setup -ArgumentList "/S /CurrentUser /D=$clean" -Wait -PassThru
+          if ($installer.ExitCode) { throw "Installer failed: $($installer.ExitCode)" }
+          $installed = Join-Path $clean "app/$appName.exe"
+          if (!(Test-Path $installed)) { throw "Installed executable is missing" }
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $process = Start-Process -FilePath $installed -WorkingDirectory $clean -ArgumentList "--check" -Wait -PassThru
+          if ($process.ExitCode) { throw "Installed app self-test failed: $($process.ExitCode)" }
+      - uses: actions/upload-artifact@v4
+        with: { name: Catafot-Windows, path: 'dist/Catafot-windows-x64-*-Setup.exe', if-no-files-found: error }
+
+  # Debian 12 (glibc 2.36, Qt 6.4): what Raspberry Pi OS runs, so the AppImage starts on it and on newer systems
+  linux:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: x64, tools: x86_64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64, tools: aarch64 }   # the Raspberry Pi 4 and 5
+    runs-on: ${{ matrix.runner }}
+    container: debian:bookworm
+    env:
+      APPIMAGE_EXTRACT_AND_RUN: 1
+    steps:
+      - name: Tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake ninja-build git ca-certificates wget file patchelf jq \
+            qt6-base-dev qt6-multimedia-dev libqt6multimedia6 qt6-websockets-dev qt6-qpa-plugins libgl1-mesa-dev libxkbcommon-dev libasound2-dev \
+            libxcb-cursor0 libfuse2 desktop-file-utils squashfs-tools zsync
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, submodules: recursive }
+      - name: Build
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+      - name: AppImage and archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          app_name=$(jq -r .name build/application.json)
+          tag=dev; if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
+          base="dist/Catafot-linux-${{ matrix.arch }}-$tag"
+          wget -q "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-${{ matrix.tools }}.AppImage"
+          wget -q "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-${{ matrix.tools }}.AppImage"
+          chmod +x linuxdeploy-*.AppImage
+          cat > Catafot.desktop <<DESKTOP
+          [Desktop Entry]
+          Type=Application
+          Name=Catafot
+          Comment=What OSC, MIDI and DMX are saying, in one window
+          Exec=catafot
+          Icon=catafot
+          Categories=AudioVideo;
+          DESKTOP
+          sed -i 's/^ *//' Catafot.desktop
+          cp packaging/catafot.png catafot.png
+          cp "build/$app_name" build/catafot
+          mkdir -p AppDir && cp LICENSE AppDir/
+          export QMAKE=/usr/lib/qt6/bin/qmake6
+          export EXTRA_QT_PLUGINS="multimedia"
+          export EXTRA_PLATFORM_PLUGINS="libqoffscreen.so" # the smoke test runs without a display
+          export LINUXDEPLOY_OUTPUT_VERSION="$tag"
+          ./linuxdeploy-${{ matrix.tools }}.AppImage --appdir AppDir -e build/catafot -d Catafot.desktop -i catafot.png --plugin qt --output appimage
+          mv Catafot*.AppImage "$base.AppImage"
+          tar -czf "$base.tar.gz" -C AppDir .
+      - name: Smoke test
+        shell: bash # the Debian container's sh has no pipefail
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1 # no FUSE in a container
+        run: |
+          set -euo pipefail
+          export QT_QPA_PLATFORM=offscreen
+          ./dist/Catafot-linux-${{ matrix.arch }}-*.AppImage --check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Catafot-Linux-${{ matrix.arch }}
+          path: |
+            dist/Catafot-linux-*.AppImage
+            dist/Catafot-linux-*.tar.gz
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          t="$GITHUB_REF_NAME"
+          assets=("dist/Catafot-macos-arm64-$t.zip" "dist/Catafot-macos-x64-$t.zip" "dist/Catafot-windows-x64-$t-Setup.exe"
+                  "dist/Catafot-linux-x64-$t.AppImage" "dist/Catafot-linux-x64-$t.tar.gz"
+                  "dist/Catafot-linux-arm64-$t.AppImage" "dist/Catafot-linux-arm64-$t.tar.gz")
+          for asset in "${assets[@]}"; do test -s "$asset"; done
+          if gh release view "$t" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$t" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$t" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Catafot $t"
+          fi
+
+  # The download links of the README and the VERSION file follow the release
+  downloads:
+    needs: release
+    permissions:
+      contents: write
+    uses: PixelStereo/pxs-qt/.github/workflows/release-downloads.yml@v0.75.1
+    with:
+      app: Catafot
+      platforms: mac,win,linux,rpi
+      pxs-ref: v0.75.1
