@@ -1,0 +1,43 @@
+name: Dependency pins
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-pins:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check changed pins against upstream main and its CI
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DEPENDENCIES: pxs-qt
+        run: |
+          set -euo pipefail
+          for dependency in $DEPENDENCIES; do
+            path="third_party/$dependency"
+            pin=$(git ls-tree HEAD -- "$path" | awk '$1 == 160000 { print $3 }')
+            if [[ -z "$pin" ]]; then
+              echo "::error::$path must be a Git submodule"
+              exit 1
+            fi
+            previous=$(git ls-tree "$BASE_SHA" -- "$path" | awk '$1 == 160000 { print $3 }')
+            if [[ "$pin" == "$previous" ]]; then continue; fi
+            upstream="https://api.github.com/repos/PixelStereo/$dependency"
+            status=$(curl -fsS --retry 2 "$upstream/compare/$pin...main" | jq -r .status)
+            if [[ "$status" != ahead && "$status" != identical ]]; then
+              echo "::error::$dependency commit $pin is outside upstream main"
+              exit 1
+            fi
+            result=$(curl -fsS --retry 2 "$upstream/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$pin&per_page=1" | jq -r '.workflow_runs[0].conclusion // "pending"')
+            if [[ "$result" != success ]]; then
+              echo "::error::$dependency commit $pin has no successful main CI run ($result). Retry this check after upstream CI passes."
+              exit 1
+            fi
+          done
