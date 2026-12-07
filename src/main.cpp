@@ -34,6 +34,7 @@ int main(int argc, char **argv)
         manager.setOutputs(outputs);
         devices.fromJson(o.value("registry").toObject());
     }
+    devices.setApplicationMidi(QStringLiteral("Lookoutix")); // its own ports for others to see: "Lookoutix Midi In" / "Out"
     QTimer save;
     save.setSingleShot(true);
     save.setInterval(500);

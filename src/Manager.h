@@ -3,6 +3,9 @@
 // to write to, the tree of an OSCQuery server with its controls, a MIDI port and what comes in, the DMX outputs with the 512-channel grid to send
 // and monitor, a timecode read from MIDI (MTC) or audio (LTC), an audio device and its level.
 #pragma once
+#include "EventLog.h"
+#include "LogPanel.h"
+
 #include <Fields.h>
 #include <pxs/ChannelGrid.h>
 #include <pxs/Client.h>
@@ -25,9 +28,12 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMediaDevices>
+#include <QKeyEvent>
+#include <QNetworkInterface>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QProgressBar>
+#include <QRegularExpression>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSpinBox>
@@ -45,6 +51,12 @@ using dev::Kind;
 using Patch = pxs::core::device::Patch;
 
 inline QString q(const std::string &s) { return QString::fromStdString(s); }
+inline QString json(const QJsonArray &v) { return QString::fromUtf8(QJsonDocument(v).toJson(QJsonDocument::Compact)); }
+// One line of the Log panel (a channel nobody looks at is not even formatted)
+inline void logEvent(int channel, const std::function<QString()> &line)
+{
+    if (EventLog::instance().wants(channel)) EventLog::instance().append(channel, line());
+}
 
 // A microphone or line input read as mono floats, whatever format the system offers
 class AudioTap : public QObject
@@ -116,10 +128,14 @@ public:
         connect(&m_client, &pxs::oscquery::Client::ready, this, [this] { fill(); });
         connect(&m_client, &pxs::oscquery::Client::treeChanged, this, [this] { fill(); });
         connect(&m_client, &pxs::oscquery::Client::failed, this, [this](const QString &why) { m_tree.clear(); m_tree.addTopLevelItem(new QTreeWidgetItem({why})); });
-        connect(&m_client, &pxs::oscquery::Client::valueChanged, this, [this](const QString &path, const QJsonArray &v) { m_dirty[path] = v; });
+        connect(&m_client, &pxs::oscquery::Client::valueChanged, this, [this](const QString &path, const QJsonArray &v) {
+            m_dirty[path] = v;
+            logEvent(EventLog::OscIn, [&] { return QStringLiteral("%1 %2 = %3").arg(m_label, path, json(v)); });
+        });
         m_timer.setInterval(33);
         connect(&m_timer, &QTimer::timeout, this, [this] { flush(); });
         m_timer.start();
+        m_label = QStringLiteral("%1:%2").arg(host).arg(port);
         m_client.open(host, port);
     }
 
@@ -187,7 +203,10 @@ private:
     QWidget *control(const pxs::oscquery::RemoteNode &n)
     {
         const QString path = n.path;
-        const auto send = [this, path](const QJsonArray &v) { m_client.write(path, v); };
+        const auto send = [this, path](const QJsonArray &v) {
+            logEvent(EventLog::OscOut, [&] { return QStringLiteral("%1 %2 = %3").arg(m_label, path, json(v)); });
+            m_client.write(path, v);
+        };
         if (n.isMomentaryAction()) {
             auto *b = new QPushButton(tr("Send"));
             connect(b, &QPushButton::clicked, this, [send] { send({}); });
@@ -237,7 +256,7 @@ private:
     QTreeWidget m_tree;
     QVBoxLayout m_bar;
     QPointer<QWidget> m_control;
-    QString m_controlPath;
+    QString m_controlPath, m_label;
     QHash<QString, QTreeWidgetItem *> m_items;
     QHash<QString, QJsonArray> m_dirty;
     QTimer m_timer;
@@ -260,10 +279,17 @@ public:
         layout->addWidget(m_rail);
         layout->addWidget(m_stack, 1);
         const struct { Kind kind; const char *name; } kinds[] = {{Kind::Osc, "OSC"}, {Kind::OscQuery, "OSCQuery"}, {Kind::Midi, "MIDI"}, {Kind::Dmx, "DMX"}, {Kind::Timecode, "Timecode"}, {Kind::Audio, "Audio"}};
+        qApp->installEventFilter(this);
         for (const auto &k : kinds) {
             m_rail->addItem(k.name);
             m_stack->addWidget(k.kind == Kind::Dmx ? dmxPage() : listPage(k.kind));
         }
+        m_rail->addItem(QStringLiteral("Log"));
+        m_stack->addWidget(new LogPanel);
+        m_midiIn.setCallback([](const InteractionEvent &e) {
+            logEvent(EventLog::MidiIn, [&] { return QStringLiteral("%1 · %2 = %3").arg(e.port, e.describe()).arg(e.value, 0, 'f', 3); });
+        });
+        m_midiIn.setWanted(true);
         connect(m_rail, &QListWidget::currentRowChanged, m_stack, &QStackedWidget::setCurrentIndex);
         m_rail->setCurrentRow(1);
         connect(&m_dev, &dev::Devices::changed, this, [this] { for (auto &p : m_pages) refresh(p.first); });
@@ -271,11 +297,21 @@ public:
     }
 
     QList<pxs::dmx::Output> outputs() const { return m_outputs; }
+    // "DMX 1", "DMX 2"…: what the panel names a new output ("Art-Net 1", "sACN 2") says a protocol that the output can change
+    static bool numbered(QList<pxs::dmx::Output> &list)
+    {
+        static const QRegularExpression generic(QStringLiteral("^(Art-Net|sACN) (\\d+)$"));
+        bool renamed = false;
+        for (auto &o : list)
+            if (const auto m = generic.match(o.name); m.hasMatch()) { o.name = QStringLiteral("DMX %1").arg(m.captured(2)); renamed = true; }
+        return renamed;
+    }
     void setOutputs(const QList<pxs::dmx::Output> &outputs)
     {
         m_outputs = outputs;
-        m_panel->setOutputs(outputs);
-        m_dev.setDmxOutputs({outputs.begin(), outputs.end()});
+        numbered(m_outputs);
+        m_panel->setOutputs(m_outputs);
+        m_dev.setDmxOutputs({m_outputs.begin(), m_outputs.end()});
         submit();
     }
 
@@ -469,7 +505,10 @@ private:
         row->addWidget(value);
         row->addWidget(send);
         form->addRow(tr("Message"), row);
-        const auto go = [this, eid, path, value] { m_dev.sendTo(eid, path->text(), 'f', value->value()); };
+        const auto go = [this, eid, path, value] {
+            logEvent(EventLog::OscOut, [&] { return QStringLiteral("%1 %2 = %3").arg(q(m_dev.endpoint(eid)->host) + QLatin1Char(':') + QString::number(m_dev.endpoint(eid)->port), path->text()).arg(value->value()); });
+            m_dev.sendTo(eid, path->text(), 'f', value->value());
+        };
         connect(send, &QPushButton::clicked, this, go);
         connect(path, &QLineEdit::returnPressed, this, go);
         return page;
@@ -501,6 +540,7 @@ private:
         QStringList names = pxs::midi::inputNames();
         for (const QString &n : pxs::midi::outputNames())
             if (!names.contains(n)) names << n;
+        port->addItem(tr("First port of the machine"), QString());
         port->addItem(tr("Virtual port of Lookoutix"), QString::fromLatin1(pxs::core::device::kVirtualMidiPort));
         for (const QString &n : names) port->addItem(n, n);
         port->setCurrentIndex(std::max(0, port->findData(e ? q(e->midiPort) : QString())));
@@ -525,23 +565,34 @@ private:
         connect(out, &QCheckBox::toggled, this, patch);
         statusLabel(page, form, id, Kind::Midi);
         v->addLayout(form);
-        auto *log = new QPlainTextEdit;
-        log->setReadOnly(true);
-        log->setMaximumBlockCount(500);
-        v->addWidget(log, 1);
-        const QString name = port->currentData().toString();
-        QString err;
-        if (name != QLatin1String(pxs::core::device::kVirtualMidiPort)) {
-            if (auto input = pxs::midi::openInput(name, &err)) {
-                QPointer<QPlainTextEdit> target = log;
-                const int token = input->listen([target](const uint8_t *msg, size_t len) {
-                    InteractionEvent ev;
-                    const QString line = pxs::midi::parse(msg, len, ev) ? QStringLiteral("%1 · %2").arg(ev.describe()).arg(ev.value, 0, 'f', 3) : QStringLiteral("status 0x%1").arg(len ? msg[0] : 0, 2, 16, QLatin1Char('0'));
-                    if (target) QMetaObject::invokeMethod(target, [target, line] { if (target) target->appendPlainText(line); }, Qt::QueuedConnection);
-                });
-                connect(page, &QObject::destroyed, [input, token] { input->stop(token); });
-            } else log->appendPlainText(err.isEmpty() ? tr("This port cannot be listened to.") : err);
-        }
+        // A control change to send, to try a port (what comes in and goes out is in the Log)
+        auto *channel = new QSpinBox, *number = new QSpinBox, *level = new QSpinBox;
+        channel->setRange(1, 16);
+        number->setRange(0, 127);
+        level->setRange(0, 127);
+        channel->setPrefix(tr("ch "));
+        number->setPrefix(tr("CC "));
+        auto *send = new QPushButton(tr("Send"));
+        auto *row = new QHBoxLayout;
+        for (QWidget *w : {static_cast<QWidget *>(channel), static_cast<QWidget *>(number), static_cast<QWidget *>(level), static_cast<QWidget *>(send)}) row->addWidget(w);
+        row->addStretch(1);
+        form->addRow(tr("Message"), row);
+        auto *problem = new QLabel(pxs::midi::available() ? QString() : tr("This build has no MIDI backend."));
+        form->addRow(QString(), problem);
+        auto output = std::make_shared<std::shared_ptr<pxs::midi::Output>>();
+        const QString portName = e ? q(e->midiPort) : QString();
+        connect(send, &QPushButton::clicked, this, [this, eid, portName, channel, number, level, problem, output] {
+            QString err;
+            if (!*output) {
+                const auto *e = m_dev.endpoint(eid);
+                if (e && e->isVirtual()) *output = pxs::midi::virtualOutput(q(pxs::core::device::virtualPortName(*e, Direction::Out)), &err);
+                else if (auto o = std::make_shared<pxs::midi::Output>(); o->open(portName, &err)) *output = o;
+            }
+            if (!*output) return problem->setText(err.isEmpty() ? tr("The port cannot be opened.") : err);
+            problem->clear();
+            (*output)->send(pxs::midi::controlChange(channel->value(), number->value(), level->value() / 127.0));
+            logEvent(EventLog::MidiOut, [&] { return QStringLiteral("%1 · MIDI · ch %2 · CC %3 = %4").arg(portName).arg(channel->value()).arg(number->value()).arg(level->value() / 127.0, 0, 'f', 3); });
+        });
         return page;
     }
 
@@ -629,6 +680,20 @@ private:
         return page;
     }
 
+    // Every key press and release of the application, one line each
+    bool eventFilter(QObject *o, QEvent *e) override
+    {
+        if (e->type() == QEvent::KeyPress || e->type() == QEvent::KeyRelease) {
+            const auto *k = static_cast<QKeyEvent *>(e);
+            if (!(k->key() == Qt::Key_unknown && k->text().isEmpty()))
+                logEvent(EventLog::Keyboard, [&] {
+                    const QString name = QKeySequence(k->key() | int(k->modifiers() & ~Qt::KeypadModifier)).toString(QKeySequence::NativeText);
+                    return QStringLiteral("%1 = %2%3").arg(name.isEmpty() ? QStringLiteral("0x%1").arg(k->key(), 0, 16) : name).arg(e->type() == QEvent::KeyPress ? 1 : 0).arg(k->isAutoRepeat() ? QStringLiteral(" (auto-repeat)") : QString());
+                });
+        }
+        return QWidget::eventFilter(o, e);
+    }
+
     // ---- DMX: the outputs, and the 512 channels of a universe to monitor and to send
     QWidget *dmxPage()
     {
@@ -641,43 +706,109 @@ private:
         scroll->setWidget(m_panel);
         auto *bottom = new QWidget;
         auto *v = new QVBoxLayout(bottom);
+        // What is heard: the interface, the protocol and the universe, as the network numbers them (Art-Net from 0, sACN from 1)
+        auto *bar = new QHBoxLayout;
+        m_iface = new QComboBox;
+        for (const auto &n : QNetworkInterface::allInterfaces()) {
+            if (!n.flags().testFlag(QNetworkInterface::IsUp)) continue;
+            for (const auto &e : n.addressEntries())
+                if (e.ip().protocol() == QAbstractSocket::IPv4Protocol)
+                    m_iface->addItem(QStringLiteral("%1 · %2").arg(n.humanReadableName(), e.ip().toString()), n.index());
+        }
+        for (int i = 0; i < m_iface->count(); ++i)
+            if (!m_iface->itemText(i).contains(QLatin1String("127.0.0.1"))) { m_iface->setCurrentIndex(i); break; }
+        m_proto = new QComboBox;
+        m_proto->addItems({QStringLiteral("Art-Net"), QStringLiteral("sACN")});
         m_universe = new QSpinBox;
-        m_universe->setRange(1, 63999);
         m_universe->setPrefix(tr("Universe "));
+        m_universe->setRange(0, 32767);
+        m_mode = new QComboBox;
+        m_mode->addItems({QStringLiteral("HTP"), QStringLiteral("LTP")});
+        m_listen = new QCheckBox(tr("Listen"));
+        m_listen->setChecked(true);
+        m_activeOnly = new QCheckBox(tr("Active channels only"));
+        auto *releaseAll = new QPushButton(tr("Release overrides"));
+        releaseAll->setToolTip(tr("Every channel set here follows the network again"));
+        for (QWidget *w : {static_cast<QWidget *>(m_iface), static_cast<QWidget *>(m_proto), static_cast<QWidget *>(m_universe), static_cast<QWidget *>(m_mode), static_cast<QWidget *>(m_listen), static_cast<QWidget *>(m_activeOnly), static_cast<QWidget *>(releaseAll)}) bar->addWidget(w);
+        bar->addStretch(1);
+        m_signal = new QLabel;
+        bar->addWidget(m_signal);
         m_grid = new pxs::dmx::ChannelGrid;
         m_grid->setEditable(true);
-        v->addWidget(m_universe);
+        m_sources = new QListWidget;
+        m_sources->setMaximumHeight(90);
+        m_sources->setToolTip(tr("The universes heard: click one to look at it"));
+        m_diag = new QLabel;
+        m_diag->setWordWrap(true);
+        v->addLayout(bar);
+        v->addWidget(m_sources);
         v->addWidget(m_grid, 1);
+        v->addWidget(m_diag);
         page->addWidget(scroll);
         page->addWidget(bottom);
-        page->setSizes({260, 420});
+        page->setSizes({240, 460});
         m_dev.setDmxSender(&m_sender);
         m_dev.setDmxStateSource([this](quint64 id) { return m_sender.state(id); });
         m_monitor.setOwnSource([this](const pxs::dmx::Frame &f, const QHostAddress &a, quint16 p) { return m_sender.ownsFrame(f, a, p); });
-        QNetworkInterface net;
-        for (const auto &n : QNetworkInterface::allInterfaces())
-            if (!net.isValid() && n.flags().testFlag(QNetworkInterface::IsUp) && n.flags().testFlag(QNetworkInterface::CanMulticast) && !n.flags().testFlag(QNetworkInterface::IsLoopBack)) net = n;
-        QString err;
-        m_monitor.start(net, &err);
-        m_monitor.listenTo(m_universe->value(), &err);
-        connect(m_universe, &QSpinBox::valueChanged, this, [this](int u) { QString e; m_monitor.listenTo(u, &e); showDmx(); });
+        const auto startListening = [this] {
+            m_monitor.stop();
+            if (!m_listen->isChecked()) { m_error = tr("Not listening"); return; }
+            QString err;
+            const auto net = QNetworkInterface::interfaceFromIndex(m_iface->currentData().toInt());
+            if (!net.isValid() || !m_monitor.start(net, &err)) { m_error = err.isEmpty() ? tr("No network interface") : err; return; }
+            m_error.clear();
+            m_autoSelect = true;
+            if (m_proto->currentIndex() == 1 && !m_monitor.listenTo(m_universe->value(), &err)) m_error = err;
+        };
+        const auto setProtocol = [this](int proto) {
+            const QSignalBlocker block(m_universe);
+            m_universe->setRange(proto ? 1 : 0, proto ? 63999 : 32767);
+        };
+        const auto join = [this] { QString e; if (m_listen->isChecked() && m_proto->currentIndex() == 1 && !m_monitor.listenTo(m_universe->value(), &e)) m_error = e; };
+        connect(m_iface, &QComboBox::activated, this, startListening);
+        connect(m_listen, &QCheckBox::toggled, this, startListening);
+        connect(m_proto, &QComboBox::activated, this, [this, setProtocol, join](int proto) { m_autoSelect = false; setProtocol(proto); join(); showDmx(); });
+        connect(m_universe, &QSpinBox::valueChanged, this, [this, join] { m_autoSelect = false; join(); showDmx(); });
+        connect(m_mode, &QComboBox::activated, this, [this](int mode) { m_modes[netKey()] = mode; showDmx(); });
+        connect(m_activeOnly, &QCheckBox::toggled, m_grid, &pxs::dmx::ChannelGrid::setActiveOnly);
+        connect(m_sources, &QListWidget::itemClicked, this, [this, setProtocol, join](QListWidgetItem *item) {
+            const int proto = item->data(Qt::UserRole).toInt(), net = item->data(Qt::UserRole + 1).toInt();
+            m_autoSelect = false;
+            { const QSignalBlocker block(m_proto); m_proto->setCurrentIndex(proto); }
+            setProtocol(proto);
+            { const QSignalBlocker block(m_universe); m_universe->setValue(net); }
+            join();
+            showDmx();
+        });
+        connect(releaseAll, &QPushButton::clicked, this, [this] {
+            for (auto &[u, over] : m_over) {
+                over.fill(false);
+                if (m_level.count(u)) m_level[u] = QByteArray(512, 0);
+            }
+            m_grid->closeEditor();
+            submit();
+            showDmx();
+        });
+        startListening();
         connect(m_panel, &pxs::dmx::OutputsPanel::outputsChanged, this, [this](const QList<pxs::dmx::Output> &list) {
             m_outputs = list;
-            m_dev.setDmxOutputs({list.begin(), list.end()});
+            const bool renamed = numbered(m_outputs);
+            m_dev.setDmxOutputs({m_outputs.begin(), m_outputs.end()});
             submit();
+            if (renamed) QTimer::singleShot(0, this, [this] { m_panel->setOutputs(m_outputs); });
             if (changed) changed();
         });
         connect(m_grid, &pxs::dmx::ChannelGrid::outputChosen, this, [this](const QVector<int> &channels, int level) {
-            auto &lv = m_level[m_universe->value()];
-            auto &over = m_over[m_universe->value()];
+            auto &lv = m_level[appUniverse()];
+            auto &over = m_over[appUniverse()];
             if (lv.isEmpty()) { lv = QByteArray(512, 0); over = QBitArray(512); }
             for (int c : channels) { lv[c - 1] = char(level); over.setBit(c - 1); }
             submit();
             showDmx();
         });
         connect(m_grid, &pxs::dmx::ChannelGrid::releaseRequested, this, [this](const QVector<int> &channels) {
-            auto &over = m_over[m_universe->value()];
-            auto &lv = m_level[m_universe->value()];
+            auto &over = m_over[appUniverse()];
+            auto &lv = m_level[appUniverse()];
             for (int c : channels) if (c - 1 < over.size()) { over.clearBit(c - 1); lv[c - 1] = 0; }
             submit();
             showDmx();
@@ -700,22 +831,84 @@ private:
         m_sender.follow({m_outputs.begin(), m_outputs.end()});
         m_sender.submit(pxs::dmx::toWire(frame, {m_outputs.begin(), m_outputs.end()}), pxs::dmx::toWire(owned, {m_outputs.begin(), m_outputs.end()}));
     }
+    // The universe on screen as the application numbers it (from 1, Art-Net's wire number plus one)
+    int appUniverse() const { return m_proto->currentIndex() == 0 ? m_universe->value() + 1 : m_universe->value(); }
+    QString netKey() const { return QStringLiteral("%1/%2").arg(m_proto->currentIndex()).arg(m_universe->value()); }
+    pxs::dmx::MergeMode mergeMode() const { return m_modes.value(netKey(), 0) == 1 ? pxs::dmx::MergeMode::LTP : pxs::dmx::MergeMode::HTP; }
     void showDmx()
     {
-        const int u = m_universe->value();
-        const bool sacn = !m_outputs.isEmpty() && m_outputs.front().protocol == pxs::dmx::Protocol::Sacn;
-        const int wire = sacn ? u : u - 1;
+        m_monitor.prune();
+        const auto stats = m_monitor.stats();
+        // The universes heard, one line each
+        QMap<QString, QList<const pxs::dmx::Stream *>> heard;
+        for (const auto &st : m_monitor.streams()) heard[QStringLiteral("%1/%2").arg(int(st.frame.sacn)).arg(st.frame.universe)] << &st;
+        if (m_autoSelect && m_listen->isChecked()) { // a single live universe is the one to look at
+            const pxs::dmx::Stream *only = nullptr;
+            int n = 0;
+            for (const auto &group : heard)
+                for (const auto *st : group) if (m_monitor.live(*st)) { only = st; ++n; break; }
+            if (n == 1) {
+                m_autoSelect = false;
+                const int proto = only->frame.sacn ? 1 : 0;
+                { const QSignalBlocker b(m_proto); m_proto->setCurrentIndex(proto); }
+                { const QSignalBlocker b(m_universe); m_universe->setRange(proto ? 1 : 0, proto ? 63999 : 32767); m_universe->setValue(only->frame.universe); }
+                QString e;
+                if (proto) m_monitor.listenTo(only->frame.universe, &e);
+            }
+        }
+        const QString current = netKey();
+        {
+            const QSignalBlocker b(m_sources);
+            m_sources->clear();
+            for (auto i = heard.cbegin(); i != heard.cend(); ++i) {
+                int live = 0;
+                QStringList origins;
+                for (const auto *st : i.value()) {
+                    if (m_monitor.live(*st)) ++live;
+                    origins << st->ip + (st->own ? tr(" · Lookoutix output") : QStringLiteral(" · ") + st->frame.name);
+                }
+                const auto &f = i.value().first()->frame;
+                auto *item = new QListWidgetItem(QStringLiteral("%1 · U%2  %3  %4 source(s), %5 live · %6")
+                                                     .arg(f.sacn ? "sACN" : "Art-Net").arg(f.universe).arg(live ? "●" : "○").arg(i.value().size()).arg(live)
+                                                     .arg(m_modes.value(i.key(), 0) ? "LTP" : "HTP"), m_sources);
+                item->setData(Qt::UserRole, int(f.sacn));
+                item->setData(Qt::UserRole + 1, f.universe);
+                item->setToolTip(origins.join('\n'));
+                if (i.key() == current) item->setSelected(true);
+            }
+        }
+        { const QSignalBlocker b(m_mode); m_mode->setCurrentIndex(m_modes.value(current, 0)); }
+        const bool sacn = m_proto->currentIndex() == 1;
+        const int u = appUniverse();
+        bool live = false;
+        const QByteArray received = m_monitor.merged(sacn, m_universe->value(), mergeMode(), false, &live);
         pxs::dmx::ChannelGrid::State state;
-        state.received = m_monitor.merged(sacn, wire, pxs::dmx::MergeMode::HTP, false);
-        state.others = m_monitor.merged(sacn, wire, pxs::dmx::MergeMode::HTP, true);
+        if (!received.isEmpty()) m_held[current] = received;
+        state.received = received.isEmpty() ? m_held.value(current) : received;
+        const QByteArray others = m_monitor.merged(sacn, m_universe->value(), mergeMode(), true);
+        state.others = others.size() == 512 ? others : QByteArray();
         state.output = m_level.count(u) ? m_level[u] : QByteArray();
         state.overridden = m_over.count(u) ? m_over[u] : QBitArray(512);
+        state.following = true;
         m_grid->setState(state);
+        live = live && m_listen->isChecked();
+        const bool has = state.received.size() == 512;
+        m_signal->setText(live ? tr("● Live input") : has ? tr("○ Stale input") : tr("○ No signal"));
+        QString hint = m_error;
+        if (hint.isEmpty() && m_listen->isChecked()) {
+            if (!stats.datagrams) hint = tr("No UDP packets. For local Art-Net choose 127.0.0.1, and check the sender's destination.");
+            else if (!stats.received && stats.otherInterface) hint = tr("Traffic arrived on another interface: choose the sender's adapter.");
+            else if (!stats.received) hint = tr("UDP traffic, but no DMX packets.");
+            else if (!has) hint = tr("DMX sources heard: click a universe above to look at it.");
+        }
+        m_diag->setText(tr("UDP %1 · DMX %2 · other interface %3 · unsupported %4 · sequence drops %5 · active channels %6\n%7")
+                            .arg(stats.datagrams).arg(stats.received).arg(stats.otherInterface).arg(stats.invalid).arg(stats.reordered).arg(m_grid->activeCount()).arg(hint));
     }
 
     dev::Devices &m_dev;
     pxs::dmx::Sender &m_sender;
     pxs::dmx::Monitor m_monitor;
+    pxs::midi::Inputs m_midiIn;
     QListWidget *m_rail = nullptr;
     QStackedWidget *m_stack = nullptr;
     std::map<Kind, Page> m_pages;
@@ -723,6 +916,14 @@ private:
     pxs::dmx::OutputsPanel *m_panel = nullptr;
     pxs::dmx::ChannelGrid *m_grid = nullptr;
     QSpinBox *m_universe = nullptr;
+    QComboBox *m_iface = nullptr, *m_proto = nullptr, *m_mode = nullptr;
+    QCheckBox *m_listen = nullptr, *m_activeOnly = nullptr;
+    QLabel *m_signal = nullptr, *m_diag = nullptr;
+    QListWidget *m_sources = nullptr;
+    QString m_error;
+    bool m_autoSelect = true;
+    QMap<QString, int> m_modes;
+    QMap<QString, QByteArray> m_held;
     std::map<int, QByteArray> m_level;
     std::map<int, QBitArray> m_over;
 };
