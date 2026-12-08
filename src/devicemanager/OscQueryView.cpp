@@ -1,7 +1,6 @@
 #include "OscQueryView.h"
 
-#include "ParameterControl.h"
-
+#include <pxs/NodeEditor.h>
 #include <pxs/RemoteSource.h>
 
 #include <QHeaderView>
@@ -161,7 +160,11 @@ void OscQueryView::showControl(const QString &path)
     std::function<void(const QJsonArray &)> write;
     if (node->access & 2)
         write = [this, path](const QJsonArray &v) { m_source->told(m_client.write(path, v), path, v); };
-    m_control = new ParameterControl(*m_source, path, write, node->type);
+    const auto read = [this, path] {
+        const auto *now = m_client.tree().find(path);
+        return now ? now->value : QJsonArray();
+    };
+    m_control = new pxs::remoteview::NodeEditor(*m_source, *node, read, write);
     m_bar->addWidget(m_control);
 }
 

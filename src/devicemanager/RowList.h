@@ -7,7 +7,7 @@
 #include <QStyledItemDelegate>
 
 namespace devman::rows {
-enum Role { Id = Qt::UserRole, Online = Qt::UserRole + 1, Subtitle = Qt::UserRole + 2 };
+enum Role { Id = Qt::UserRole, Online = Qt::UserRole + 1, Subtitle = Qt::UserRole + 2, Absent = Qt::UserRole + 3 };
 
 class Delegate : public QStyledItemDelegate
 {
@@ -38,8 +38,10 @@ public:
                           painter->fontMetrics().elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, width));
         QFont sub = option.font;
         sub.setPointSizeF(option.font.pointSizeF() * 0.9);
+        const bool absent = index.data(Absent).toBool(); // where it is cannot be found: red italic
+        sub.setItalic(absent);
         painter->setFont(sub);
-        painter->setPen(option.palette.color(QPalette::PlaceholderText));
+        painter->setPen(absent ? pxs::current().bad : option.palette.color(QPalette::PlaceholderText));
         painter->drawText(QRect(left, r.top() + 22, width, 16), Qt::AlignVCenter | Qt::AlignLeft,
                           painter->fontMetrics().elidedText(index.data(Subtitle).toString(), Qt::ElideRight, width));
         painter->restore();

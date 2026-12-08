@@ -22,7 +22,7 @@ namespace devman {
 namespace {
 
 // Where a device goes, in one line: its first output (else its first input), and how many more of the same direction
-QString where(const dev::Devices &devices, const Device &d)
+QString where(const dev::Devices &devices, const Device &d, bool &absent)
 {
     const Patch *first = nullptr;
     for (const Patch &p : d.patches)
@@ -33,6 +33,7 @@ QString where(const dev::Devices &devices, const Device &d)
     for (const Patch &p : d.patches)
         if (p.direction == first->direction && p.endpoint != first->endpoint && !others.contains(QString::number(p.endpoint)))
             others << QString::number(p.endpoint);
+    absent = ports::missing(devices, *e);
     const QString named = ports::describe(devices, *e);
     return others.isEmpty() ? named : QStringLiteral("%1  +%2").arg(named).arg(others.size());
 }
@@ -74,7 +75,7 @@ OscPage::OscPage(Context &context)
 
 std::vector<ListPage::Row> OscPage::list() const
 {
-    return deviceRows(Kind::Osc, [this](const Device &d) { return where(m_context.devices, d); });
+    return deviceRows(Kind::Osc, [this](const Device &d, bool &absent) { return where(m_context.devices, d, absent); });
 }
 
 quint64 OscPage::create()
@@ -132,7 +133,7 @@ MidiPage::MidiPage(Context &context)
 
 std::vector<ListPage::Row> MidiPage::list() const
 {
-    return deviceRows(Kind::Midi, [this](const Device &d) { return where(m_context.devices, d); });
+    return deviceRows(Kind::Midi, [this](const Device &d, bool &absent) { return where(m_context.devices, d, absent); });
 }
 
 quint64 MidiPage::create()
@@ -205,7 +206,7 @@ const Endpoint *OscQueryPage::server(quint64 id) const
 
 std::vector<ListPage::Row> OscQueryPage::list() const
 {
-    return deviceRows(Kind::OscQuery, [this](const Device &d) { return where(m_context.devices, d); });
+    return deviceRows(Kind::OscQuery, [this](const Device &d, bool &absent) { return where(m_context.devices, d, absent); });
 }
 
 quint64 OscQueryPage::addServer(const QString &hostPort)

@@ -1,4 +1,5 @@
 #include "Connections.h"
+#include "Absent.h"
 
 #include <pxs/Midi.h>
 #include <pxs/Theme.h>
@@ -304,8 +305,10 @@ void Connections::buildLine(const Patch &patch)
         if (e && current < 0) { // the port it is on is not on this machine now: shown so, and another can be chosen
             current = combo->count();
             combo->addItem(e->midiPort.empty() ? ports::label(*e) : tr("%1 (not here)").arg(ports::label(*e)));
+            if (!e->midiPort.empty()) absent::mark(combo, current);
         }
         combo->setCurrentIndex(current);
+        absent::follow(combo);
         h->addWidget(combo, 1);
         connect(combo, &QComboBox::activated, this, [this, patch, choices](int index) {
             if (index >= 0 && size_t(index) < choices->size()) reconnect(patch, (*choices)[size_t(index)]);

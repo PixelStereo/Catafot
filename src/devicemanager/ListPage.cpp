@@ -98,6 +98,7 @@ void ListPage::refresh()
             item->setData(rows::Id, qulonglong(row.id));
             item->setData(rows::Online, row.online);
             item->setData(rows::Subtitle, row.subtitle);
+            item->setData(rows::Absent, row.absent);
             if (row.id == selected) m_list->setCurrentItem(item);
         }
     }
@@ -152,14 +153,16 @@ void ListPage::stateRow(QFormLayout *form, quint64 device)
     form->addRow(tr("State"), state);
 }
 
-std::vector<ListPage::Row> ListPage::deviceRows(Kind kind, const std::function<QString(const Device &)> &subtitle) const
+std::vector<ListPage::Row> ListPage::deviceRows(Kind kind, const std::function<QString(const Device &, bool &absent)> &subtitle) const
 {
     std::vector<Row> out;
     for (const Device *d : m_context.devices.all()) {
         if (d->kind != kind) continue;
         bool online = m_context.devices.online(d->id); // which looks at the first output only
         for (const Patch &p : d->patches) online = online || m_context.devices.patchOnline(p);
-        out.push_back({d->id, qs(d->name), subtitle(*d), online});
+        bool absent = false;
+        const QString where = subtitle(*d, absent);
+        out.push_back({d->id, qs(d->name), where, online, absent});
     }
     return out;
 }
