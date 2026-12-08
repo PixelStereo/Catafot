@@ -285,6 +285,7 @@ private:
         QVBoxLayout *inspector = nullptr;
         QPushButton *remove = nullptr;
         QPointer<QWidget> current;
+        QString ports; // the clocks: the MIDI and audio ports their page was made with
     };
     void m_devices_audio()
     {
@@ -386,6 +387,19 @@ private:
                 if (d->kind == kind) add(d->id, q(d->name), kind == Kind::Timecode ? m_timecodes.online(d->id) : m_dev.online(d->id));
         }
         p.remove->setEnabled(current(kind) != 0);
+        // The list was rebuilt in silence: the page follows when its row is gone (removed, or a server that left the network), and the
+        // one of a clock when the ports it offers change. Otherwise it stays, with what is being typed in it
+        const bool selection = current(kind) != now;
+        bool ports = false;
+        if (kind == Kind::Timecode) {
+            QString offered;
+            for (const auto *e : m_dev.endpoints())
+                if (e->kind == Kind::Midi || e->kind == Kind::Audio)
+                    offered += QStringLiteral("%1/%2/%3;").arg(e->id).arg(q(e->name), q(e->audioDevice));
+            ports = offered != p.ports;
+            p.ports = offered;
+        }
+        if (selection || (ports && current(kind))) again(kind);
     }
     quint64 endpointOf(quint64 device) const
     {
