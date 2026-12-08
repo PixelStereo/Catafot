@@ -1,0 +1,179 @@
+// The Device Manager, driven as a person does: the + and − of each list, then undo and redo. Offscreen: QT_QPA_PLATFORM=offscreen.
+#include "Manager.h"
+
+#include <cstdio>
+#include <cstdlib>
+
+static int failures = 0;
+#define CHECK(cond)                                                                                            \
+    do {                                                                                                       \
+        if (!(cond)) { std::fprintf(stderr, "FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); ++failures; }       \
+    } while (0)
+
+static QPushButton *button(QWidget *page, const QString &text)
+{
+    for (auto *b : page->findChildren<QPushButton *>())
+        if (b->text() == text && b->isVisible()) return b;
+    return nullptr;
+}
+
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    app.setApplicationName(QStringLiteral("CatafotTest"));
+    pxs::devices::Devices devices(QStringLiteral("CatafotTest"));
+    pxs::dmx::Sender sender;
+    Manager manager(devices, sender);
+    manager.show();
+
+    auto *rail = manager.findChild<QListWidget *>();
+    CHECK(rail && rail->item(0)->text() == QStringLiteral("OSC"));
+    rail->setCurrentRow(0); // OSC
+    QPushButton *add = button(&manager, QStringLiteral("+"));
+    QPushButton *remove = button(&manager, QStringLiteral("−"));
+    CHECK(add && remove);
+    if (!add || !remove) return 1;
+
+    const auto count = [&](pxs::devices::Kind kind) {
+        int n = 0;
+        for (const auto *d : devices.all()) n += d->kind == kind;
+        return n;
+    };
+    QUndoStack &undo = manager.undoStack();
+    CHECK(count(pxs::devices::Kind::Osc) == 0);
+    CHECK(!undo.canUndo());
+
+    add->click();
+    CHECK(count(pxs::devices::Kind::Osc) == 1);
+    CHECK(undo.count() == 1);
+    // A device and its port are made together: one port too
+    const int ports = int(devices.endpoints().size());
+    CHECK(ports >= 1);
+
+    undo.undo();
+    CHECK(count(pxs::devices::Kind::Osc) == 0);
+    CHECK(int(devices.endpoints().size()) == ports - 1); // the port goes with the device
+    undo.redo();
+    CHECK(count(pxs::devices::Kind::Osc) == 1);
+    CHECK(int(devices.endpoints().size()) == ports);
+
+    // Removing is one step as well, and comes back
+    const auto shownList = [&] {
+        for (auto *l : manager.findChildren<QListWidget *>()) if (l != rail && l->isVisible()) return l;
+        return static_cast<QListWidget *>(nullptr);
+    };
+    QListWidget *list = shownList();
+    CHECK(list);
+    CHECK(list->count() == 1);
+    list->setCurrentRow(0);
+    remove->click();
+    CHECK(count(pxs::devices::Kind::Osc) == 0);
+    CHECK(int(devices.endpoints().size()) == ports - 1);
+    undo.undo();
+    CHECK(count(pxs::devices::Kind::Osc) == 1);
+    CHECK(int(devices.endpoints().size()) == ports);
+
+    // A rename is a step, with its port named alike
+    list->setCurrentRow(0);
+    QCoreApplication::processEvents(); // the page of the row, made again after the undo
+    QCoreApplication::processEvents(); // and shown
+    QLineEdit *name = nullptr;
+    for (auto *e : manager.findChildren<QLineEdit *>()) if (e->isVisible() && e->text() == q(devices.all().front()->name)) name = e;
+    CHECK(name);
+    if (name) {
+        const int steps = undo.index();
+        name->setText(QStringLiteral("Desk"));
+        name->editingFinished();
+        CHECK(undo.index() == steps + 1); // the device and its port: one step
+        CHECK(q(devices.all().front()->name) == QStringLiteral("Desk"));
+        undo.undo();
+        CHECK(q(devices.all().front()->name) != QStringLiteral("Desk"));
+    }
+
+    // Each kind makes what it should
+    const struct { int row; pxs::devices::Kind kind; } kinds[] = {{2, pxs::devices::Kind::Midi}, {4, pxs::devices::Kind::Timecode}};
+    for (const auto &k : kinds) {
+        rail->setCurrentRow(k.row);
+        QPushButton *plus = nullptr;
+        for (auto *b : manager.findChildren<QPushButton *>()) if (b->text() == QStringLiteral("+") && b->isVisible()) plus = b;
+        CHECK(plus);
+        if (!plus) continue;
+        plus->click();
+        CHECK(count(k.kind) == 1);
+        undo.undo();
+        CHECK(count(k.kind) == 0);
+    }
+    // The settings of a timecode made here are a step too, and the clock keeps running through an undo
+    rail->setCurrentRow(4);
+    QPushButton *plusTc = nullptr; // found first: a click makes the page again, and the buttons found with it are gone
+    for (auto *b : manager.findChildren<QPushButton *>()) if (b->text() == QStringLiteral("+") && b->isVisible()) plusTc = b;
+    CHECK(plusTc);
+    if (plusTc) plusTc->click();
+    CHECK(count(pxs::devices::Kind::Timecode) == 1);
+    QCoreApplication::processEvents();
+    QCoreApplication::processEvents();
+    const quint64 tc = devices.all().front()->kind == pxs::devices::Kind::Timecode ? devices.all().front()->id : 0;
+    QComboBox *rate = nullptr;
+    for (auto *c : manager.findChildren<QComboBox *>()) if (c->isVisible() && c->findText(Timecode::rateName(TcRate::Fps2997Df)) >= 0) rate = c;
+    CHECK(rate);
+    if (rate && tc) {
+        const TcRate was = manager.timecodes().settings(tc).rate;
+        rate->setCurrentIndex(int(TcRate::Fps2997Df));
+        rate->activated(int(TcRate::Fps2997Df));
+        CHECK(manager.timecodes().settings(tc).rate == TcRate::Fps2997Df);
+        undo.undo();
+        CHECK(manager.timecodes().settings(tc).rate == was);
+        undo.redo();
+        CHECK(manager.timecodes().settings(tc).rate == TcRate::Fps2997Df);
+    }
+    // A timecode made here is there: its dot is full, as for any device that is up
+    {
+        rail->setCurrentRow(4);
+        QCoreApplication::processEvents();
+        QListWidget *tcList = nullptr;
+        for (auto *l : manager.findChildren<QListWidget *>()) if (l != rail && l->isVisible()) tcList = l;
+        CHECK(tcList && tcList->count() == 1);
+        if (tcList && tcList->count() == 1) CHECK(tcList->item(0)->text().startsWith(QStringLiteral("● ")));
+    }
+
+    // The audio page says what each device of the machine is, and listens only to what has an input
+    {
+        devices.setAudioLister([](bool inputs) { return inputs ? QStringList{QStringLiteral("Mic"), QStringLiteral("Both")} : QStringList{QStringLiteral("Both"), QStringLiteral("Spk")}; });
+        rail->setCurrentRow(5);
+        QPushButton *plusAudio = nullptr;
+        for (auto *b : manager.findChildren<QPushButton *>()) if (b->text() == QStringLiteral("+") && b->isVisible()) plusAudio = b;
+        CHECK(plusAudio);
+        if (plusAudio) plusAudio->click();
+        QCoreApplication::processEvents();
+        QCoreApplication::processEvents();
+        quint64 audioId = 0;
+        for (const auto *e : devices.endpoints()) if (e->kind == pxs::devices::Kind::Audio) audioId = e->id;
+        CHECK(audioId);
+        const auto deviceCombo = [&]() -> QComboBox * {
+            for (auto *c : manager.findChildren<QComboBox *>()) if (c->isVisible() && c->findData(QStringLiteral("@default")) >= 0) return c;
+            return nullptr;
+        };
+        const auto taps = [&] { int n = 0; for (auto *o : manager.findChildren<QObject *>()) n += dynamic_cast<AudioTap *>(o) != nullptr; return n; }; // AudioTap has no Q_OBJECT
+        QComboBox *combo = deviceCombo();
+        CHECK(combo);
+        if (combo) {
+            QStringList labels;
+            for (int i = 0; i < combo->count(); ++i) labels << combo->itemText(i);
+            CHECK(labels.contains(QStringLiteral("Mic (in)")));
+            CHECK(labels.contains(QStringLiteral("Spk (out)")));
+            CHECK(labels.contains(QStringLiteral("Both (in/out)")));
+            CHECK(taps() == 1); // the system's default input
+            // An output only is what the endpoint holds: shown as such, and not listened to
+            combo->setCurrentIndex(combo->findData(QStringLiteral("Spk")));
+            combo->activated(combo->currentIndex());
+            QCoreApplication::processEvents();
+            QCoreApplication::processEvents();
+            CHECK(std::string(devices.endpoint(audioId)->audioDevice) == "Spk");
+            combo = deviceCombo();
+            CHECK(combo && combo->currentText() == QStringLiteral("Spk (out)"));
+            CHECK(taps() == 0);
+        }
+    }
+    std::printf(failures ? "%d failure(s)\n" : "manager: ok\n", failures);
+    return failures ? 1 : 0;
+}

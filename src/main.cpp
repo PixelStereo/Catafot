@@ -1,5 +1,6 @@
 // Catafot: the Device Manager of pxs-qt, as an application. See Manager.h.
 #include "Manager.h"
+#include "Project.h"
 
 #include <pxs/Theme.h>
 
@@ -27,9 +28,10 @@ int main(int argc, char **argv)
     // What was made by hand is kept: the devices and the DMX outputs
     QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation));
     const QString file = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/catafot.json");
-    QFile in(file);
-    if (in.open(QIODevice::ReadOnly)) {
-        const QJsonObject o = QJsonDocument::fromJson(in.readAll()).object();
+    QString problem;
+    const QJsonObject o = project::load(file, &problem);
+    if (!problem.isEmpty()) qWarning("%s", qPrintable(problem));
+    if (!o.isEmpty()) {
         QList<pxs::dmx::Output> outputs;
         for (const auto &v : o.value("dmx_outputs").toArray()) outputs.append(pxs::dmx::Output::fromJson(v.toObject()));
         manager.setOutputs(outputs);
@@ -44,8 +46,9 @@ int main(int argc, char **argv)
     QObject::connect(&save, &QTimer::timeout, [&] {
         QJsonArray outputs;
         for (const auto &o : manager.outputs()) outputs.append(o.toJson());
-        QFile out(file);
-        if (out.open(QIODevice::WriteOnly)) out.write(QJsonDocument(QJsonObject{{"registry", devices.toJson()}, {"dmx_outputs", outputs}, {"timecodes", manager.timecodes().toJson()}, {"timeline", manager.timeline().toJson()}}).toJson());
+        QString error;
+        if (!project::save(file, QJsonObject{{"registry", devices.toJson()}, {"dmx_outputs", outputs}, {"timecodes", manager.timecodes().toJson()}, {"timeline", manager.timeline().toJson()}}, &error))
+            qWarning("Not saved: %s", qPrintable(error));
     });
     QObject::connect(&devices, &pxs::devices::Devices::changed, &save, QOverload<>::of(&QTimer::start));
     manager.changed = [&] { save.start(); };

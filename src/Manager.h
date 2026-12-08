@@ -36,6 +36,9 @@
 #include <QPointer>
 #include <QProgressBar>
 #include <QRegularExpression>
+#include <QShortcut>
+#include <QUndoCommand>
+#include <QUndoStack>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSpinBox>
@@ -47,222 +50,11 @@
 #include <cmath>
 #include <map>
 
-namespace dev = pxs::devices;
-using dev::Direction;
-using dev::Kind;
-using Patch = pxs::core::device::Patch;
+#include "Aliases.h"
+#include "DevicesEdit.h"
+#include "MidiMonitor.h"
+#include "QueryView.h"
 
-inline QString q(const std::string &s) { return QString::fromStdString(s); }
-inline QString json(const QJsonArray &v) { return QString::fromUtf8(QJsonDocument(v).toJson(QJsonDocument::Compact)); }
-// Every MIDI input of the machine and the application's virtual ones, each message in the Log as it came. Looked for again
-// every few seconds, so that a controller plugged in is heard.
-class MidiMonitor : public QObject
-{
-public:
-    explicit MidiMonitor(QObject *parent = nullptr) : QObject(parent)
-    {
-        connect(&m_scan, &QTimer::timeout, this, [this] { scan(); });
-        m_scan.start(2000);
-        scan();
-    }
-    ~MidiMonitor() override
-    {
-        for (auto &[name, s] : m_hardware) s.first->stop(s.second);
-        for (auto &[name, s] : m_virtual)
-            if (auto in = s.first.lock()) in->stop(s.second);
-    }
-
-private:
-    static int listen(pxs::midi::SharedInput &in)
-    {
-        return in.listen([name = in.name()](const uint8_t *m, size_t n) {
-            logEvent(EventLog::MidiIn, [&] { return name + QStringLiteral(" · ") + midiText(m, n); });
-        });
-    }
-    void scan()
-    {
-        for (auto it = m_virtual.begin(); it != m_virtual.end();) it = it->second.first.expired() ? m_virtual.erase(it) : std::next(it);
-        for (const auto &in : pxs::midi::openVirtualInputs())
-            if (!m_virtual.count(in->name())) m_virtual.emplace(in->name(), std::make_pair(in, listen(*in)));
-        const QStringList names = pxs::midi::inputNames();
-        for (auto it = m_hardware.begin(); it != m_hardware.end();) {
-            if (names.contains(it->first)) { ++it; continue; }
-            it->second.first->stop(it->second.second);
-            it = m_hardware.erase(it);
-        }
-        if (names == m_tried) return; // a port that did not open is only tried again when the ports change
-        m_tried = names;
-        for (const QString &name : names)
-            if (!m_hardware.count(name))
-                if (auto in = pxs::midi::openInput(name, nullptr)) m_hardware.emplace(name, std::make_pair(in, listen(*in)));
-    }
-    QTimer m_scan;
-    QStringList m_tried;
-    std::map<QString, std::pair<std::shared_ptr<pxs::midi::SharedInput>, int>> m_hardware;
-    std::map<QString, std::pair<std::weak_ptr<pxs::midi::SharedInput>, int>> m_virtual;
-};
-
-// The tree of an OSCQuery server with its values, and the control of the selected parameter underneath. One widget per row would be
-// repainted by every value pushed: the values are collected and shown 30 times a second, and only the selected row has a control.
-class QueryView : public QWidget
-{
-public:
-    QueryView(const QString &host, quint16 port, QWidget *parent = nullptr) : QWidget(parent)
-    {
-        auto *l = new QVBoxLayout(this);
-        l->setContentsMargins(0, 0, 0, 0);
-        m_search.setPlaceholderText(tr("Search addresses"));
-        m_search.setClearButtonEnabled(true);
-        m_tree.setHeaderLabels({tr("Address"), tr("Type"), tr("Value")});
-        m_tree.setUniformRowHeights(true);
-        m_tree.header()->setStretchLastSection(false);
-        m_tree.header()->setSectionResizeMode(0, QHeaderView::Stretch);
-        m_tree.header()->setSectionResizeMode(1, QHeaderView::Interactive);
-        m_tree.header()->setSectionResizeMode(2, QHeaderView::Interactive);
-        m_tree.setColumnWidth(1, 110);
-        m_tree.setColumnWidth(2, 170);
-        m_bar.setContentsMargins(0, 0, 0, 0);
-        l->addWidget(&m_search);
-        l->addWidget(&m_tree, 1);
-        l->addLayout(&m_bar);
-        connect(&m_search, &QLineEdit::textChanged, this, [this] { filter(); });
-        connect(&m_tree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *i) { showControl(i); });
-        connect(&m_client, &pxs::oscquery::Client::ready, this, [this] { fill(); });
-        connect(&m_client, &pxs::oscquery::Client::treeChanged, this, [this] { fill(); });
-        connect(&m_client, &pxs::oscquery::Client::failed, this, [this](const QString &why) { m_tree.clear(); m_tree.addTopLevelItem(new QTreeWidgetItem({why})); });
-        connect(&m_client, &pxs::oscquery::Client::valueChanged, this, [this](const QString &path, const QJsonArray &v) {
-            m_dirty[path] = v;
-            logEvent(EventLog::OscIn, [&] { return QStringLiteral("%1 %2 = %3").arg(m_label, path, json(v)); });
-        });
-        m_timer.setInterval(33);
-        connect(&m_timer, &QTimer::timeout, this, [this] { flush(); });
-        m_timer.start();
-        m_label = QStringLiteral("%1:%2").arg(host).arg(port);
-        m_client.open(host, port);
-    }
-
-private:
-    static QString text(const QJsonArray &v) { return v.isEmpty() ? QString() : QString::fromUtf8(QJsonDocument(v).toJson(QJsonDocument::Compact)); }
-    void fill()
-    {
-        m_tree.clear();
-        m_items.clear();
-        add(m_client.tree().root(), m_tree.invisibleRootItem());
-        m_tree.expandAll();
-        filter();
-    }
-    void add(const pxs::oscquery::RemoteNode &node, QTreeWidgetItem *parent)
-    {
-        for (const auto &[name, child] : node.children) {
-            auto *item = new QTreeWidgetItem(parent, {name, child.type + (child.access == 2 ? QStringLiteral(" (write only)") : QString()), text(child.value)});
-            item->setData(0, Qt::UserRole, child.path);
-            item->setToolTip(0, child.description);
-            if (child.isLeaf()) m_items[child.path] = item;
-            if (child.isLeaf() && child.kind.isEmpty() && (child.access & 1)) m_client.listen(child.path); // the client follows 256 at most
-            add(child, item);
-        }
-    }
-    void filter()
-    {
-        const QString needle = m_search.text().trimmed();
-        std::function<bool(QTreeWidgetItem *)> show = [&](QTreeWidgetItem *i) {
-            bool any = needle.isEmpty() || i->data(0, Qt::UserRole).toString().contains(needle, Qt::CaseInsensitive);
-            for (int c = 0; c < i->childCount(); ++c) any |= show(i->child(c));
-            i->setHidden(!any);
-            return any;
-        };
-        for (int c = 0; c < m_tree.topLevelItemCount(); ++c) show(m_tree.topLevelItem(c));
-    }
-    void flush()
-    {
-        for (auto it = m_dirty.constBegin(); it != m_dirty.constEnd(); ++it) {
-            if (auto *item = m_items.value(it.key())) item->setText(2, text(it.value()));
-            if (it.key() == m_controlPath) follow(it.value());
-        }
-        m_dirty.clear();
-    }
-    void follow(const QJsonArray &v)
-    {
-        if (v.isEmpty() || !m_control) return;
-        const QSignalBlocker block(m_control);
-        if (auto *s = qobject_cast<SliderField *>(m_control)) s->setValue(v[0].toDouble());
-        else if (auto *c = qobject_cast<QCheckBox *>(m_control)) c->setChecked(v[0].toBool());
-        else if (auto *d = qobject_cast<QDoubleSpinBox *>(m_control)) d->setValue(v[0].toDouble());
-        else if (auto *i = qobject_cast<QSpinBox *>(m_control)) i->setValue(v[0].toInt());
-    }
-    void showControl(QTreeWidgetItem *item)
-    {
-        delete m_control;
-        m_control = nullptr;
-        m_controlPath.clear();
-        const auto *node = item ? m_client.tree().find(item->data(0, Qt::UserRole).toString()) : nullptr;
-        if (!node || !node->isLeaf() || !(node->access & 2)) return;
-        m_controlPath = node->path;
-        m_control = control(*node);
-        m_bar.addWidget(m_control);
-    }
-    // The widget that drives a parameter: a button for an action, a switch, a pxs slider over its range, a number, a text field, or JSON arguments
-    QWidget *control(const pxs::oscquery::RemoteNode &n)
-    {
-        const QString path = n.path;
-        const auto send = [this, path](const QJsonArray &v) {
-            logEvent(EventLog::OscOut, [&] { return QStringLiteral("%1 %2 = %3").arg(m_label, path, json(v)); });
-            m_client.write(path, v);
-        };
-        if (n.isMomentaryAction()) {
-            auto *b = new QPushButton(tr("Send"));
-            connect(b, &QPushButton::clicked, this, [send] { send({}); });
-            return b;
-        }
-        if (n.type == QLatin1String("T") || n.type == QLatin1String("F")) {
-            auto *c = new QCheckBox(path);
-            c->setChecked(!n.value.isEmpty() && n.value[0].toBool());
-            connect(c, &QCheckBox::toggled, this, [send](bool on) { send({on}); });
-            return c;
-        }
-        if (n.type == QLatin1String("f") || n.type == QLatin1String("i")) {
-            const bool integer = n.type == QLatin1String("i");
-            const double now = n.value.isEmpty() ? 0 : n.value[0].toDouble();
-            const QJsonObject r = n.range.isEmpty() ? QJsonObject() : n.range[0].toObject();
-            if (r.contains(QStringLiteral("MIN")) && r.contains(QStringLiteral("MAX"))) {
-                auto *s = new SliderField;
-                s->setRange(r.value(QStringLiteral("MIN")).toDouble(), r.value(QStringLiteral("MAX")).toDouble());
-                s->setDecimals(integer ? 0 : 3);
-                s->setSingleStep(integer ? 1 : 0.01);
-                s->setValue(now);
-                connect(s, &SliderField::valueEdited, this, [send, integer](double v) { send({integer ? double(qRound(v)) : v}); });
-                return s;
-            }
-            if (integer) {
-                auto *b = new IntBox;
-                b->setRange(INT_MIN, INT_MAX);
-                b->setValue(int(now));
-                connect(b, &QSpinBox::valueChanged, this, [send](int v) { send({v}); });
-                return b;
-            }
-            auto *b = new NumberBox;
-            b->setRange(-1e9, 1e9);
-            b->setValue(now);
-            connect(b, &QDoubleSpinBox::valueChanged, this, [send](double v) { send({v}); });
-            return b;
-        }
-        auto *e = new QLineEdit;
-        const bool word = n.type == QLatin1String("s");
-        e->setPlaceholderText(word ? tr("text, Enter") : tr("JSON arguments (%1), Enter").arg(n.type));
-        connect(e, &QLineEdit::returnPressed, this, [e, send, word] { send(word ? QJsonArray{e->text()} : QJsonDocument::fromJson(e->text().toUtf8()).array()); });
-        return e;
-    }
-
-    pxs::oscquery::Client m_client;
-    QLineEdit m_search;
-    QTreeWidget m_tree;
-    QVBoxLayout m_bar;
-    QPointer<QWidget> m_control;
-    QString m_controlPath, m_label;
-    QHash<QString, QTreeWidgetItem *> m_items;
-    QHash<QString, QJsonArray> m_dirty;
-    QTimer m_timer;
-};
 
 class Manager : public QWidget
 {
@@ -293,6 +85,8 @@ public:
         m_rail->addItem(QStringLiteral("Log"));
         m_stack->addWidget(new LogPanel);
         connect(m_rail, &QListWidget::currentRowChanged, m_stack, &QStackedWidget::setCurrentIndex);
+        new QShortcut(QKeySequence::Undo, this, [this] { m_undo.undo(); });
+        new QShortcut(QKeySequence::Redo, this, [this] { m_undo.redo(); });
         m_rail->setCurrentRow(1);
         connect(&m_dev, &dev::Devices::changed, this, [this] { for (auto &p : m_pages) refresh(p.first); });
         for (auto &p : m_pages) refresh(p.first);
@@ -301,6 +95,7 @@ public:
     QList<pxs::dmx::Output> outputs() const { return m_outputs; }
     Timecodes &timecodes() { return m_timecodes; }
     Timeline &timeline() { return *m_timeline; }
+    QUndoStack &undoStack() { return m_undo; } // one step for each device or port made, edited or removed
     // "DMX 1", "DMX 2"…: what the panel names a new output ("Art-Net 1", "sACN 2") says a protocol that the output can change
     static bool numbered(QList<pxs::dmx::Output> &list)
     {
@@ -387,7 +182,7 @@ private:
                 if (e->kind == Kind::Audio) add(e->id, q(e->name), m_dev.endpointOnline(e->id));
         } else {
             for (const auto *d : m_dev.all())
-                if (d->kind == kind) add(d->id, q(d->name), m_dev.online(d->id));
+                if (d->kind == kind) add(d->id, q(d->name), kind == Kind::Timecode ? m_timecodes.online(d->id) : m_dev.online(d->id));
         }
         p.remove->setEnabled(current(kind) != 0);
     }
@@ -401,8 +196,16 @@ private:
         if (kind == Kind::OscQuery) {
             const QString hp = QInputDialog::getText(this, tr("OSCQuery server"), tr("host:port"));
             const int colon = hp.lastIndexOf(QLatin1Char(':'));
-            return colon > 0 ? m_dev.addOscQuery(hp.left(colon), hp.mid(colon + 1).toUShort()) : 0;
+            quint64 id = 0;
+            if (colon > 0) edit(tr("New OSCQuery Server"), [&] { id = m_dev.addOscQuery(hp.left(colon), hp.mid(colon + 1).toUShort()); });
+            return id;
         }
+        quint64 id = 0;
+        edit(tr("New Device"), [&] { id = make(kind); });
+        return id;
+    }
+    quint64 make(Kind kind)
+    {
         auto endpoint = pxs::core::device::defaultEndpoint(kind);
         if (kind == Kind::Timecode) {
             auto device = pxs::core::device::defaultDevice(kind);
@@ -420,18 +223,35 @@ private:
     void destroy(Kind kind, quint64 id)
     {
         if (!id) return;
-        if (kind == Kind::Audio) return m_dev.removeEndpoint(id);
-        const quint64 eid = endpointOf(id);
-        m_dev.remove(id);
-        if (eid && kind != Kind::Timecode) m_dev.removeEndpoint(eid);
+        edit(tr("Remove Device"), [&] {
+            if (kind == Kind::Audio) return m_dev.removeEndpoint(id);
+            const quint64 eid = endpointOf(id);
+            m_dev.remove(id);
+            if (eid && kind != Kind::Timecode) m_dev.removeEndpoint(eid);
+        });
     }
     void editDevice(quint64 id, const std::function<void(pxs::core::device::Device &)> &change)
     {
-        if (const auto *d = m_dev.find(id)) { auto copy = *d; change(copy); m_dev.set(copy); }
+        if (const auto *d = m_dev.find(id)) { auto copy = *d; change(copy); edit(tr("Edit Device"), [&] { m_dev.set(copy); }); }
     }
     void editEndpoint(quint64 id, const std::function<void(pxs::core::device::Endpoint &)> &change)
     {
-        if (const auto *e = m_dev.endpoint(id)) { auto copy = *e; change(copy); m_dev.setEndpoint(copy); }
+        if (const auto *e = m_dev.endpoint(id)) { auto copy = *e; change(copy); edit(tr("Edit Port"), [&] { m_dev.setEndpoint(copy); }); }
+    }
+    // One undo step: what `change` did to the devices and the ports, named `what`
+    void edit(const QString &what, const std::function<void()> &change)
+    {
+        if (m_editing) return change(); // inside a step already: it is part of it
+        m_editing = true;
+        DevicesEdit::Snapshot before{m_dev.state(), m_timecodes.snapshot()};
+        change();
+        m_editing = false;
+        DevicesEdit::Snapshot after{m_dev.state(), m_timecodes.snapshot()};
+        if (before != after)
+            m_undo.push(new DevicesEdit(m_dev, m_timecodes, std::move(before), std::move(after), what, [this] {
+                for (const auto &p : m_pages) again(p.first);
+                if (changed) changed();
+            }));
     }
     void again(Kind kind) { QTimer::singleShot(0, this, [this, kind] { inspect(kind); }); } // the page of the row, made again
 
@@ -454,9 +274,11 @@ private:
         auto *name = new QLineEdit(q(kind == Kind::Audio ? m_dev.endpoint(id)->name : m_dev.find(id)->name));
         connect(name, &QLineEdit::editingFinished, this, [this, id, name, kind] {
             const std::string n = name->text().toStdString();
-            if (kind == Kind::Audio) return editEndpoint(id, [&](auto &e) { e.name = n; });
-            editDevice(id, [&](auto &d) { d.name = n; });
-            if (const quint64 eid = endpointOf(id); eid && kind != Kind::Timecode) editEndpoint(eid, [&](auto &e) { e.name = n; });
+            edit(tr("Rename"), [&] { // the device and its port, one step
+                if (kind == Kind::Audio) return editEndpoint(id, [&](auto &e) { e.name = n; });
+                editDevice(id, [&](auto &d) { d.name = n; });
+                if (const quint64 eid = endpointOf(id); eid && kind != Kind::Timecode) editEndpoint(eid, [&](auto &e) { e.name = n; });
+            });
         });
         form->addRow(tr("Name"), name);
         return name;
@@ -657,7 +479,7 @@ private:
                 if (Timecode::parse(start->text(), s.rate)) s.start = start->text();
                 else start->setText(s.start);
                 s.run = run->isChecked();
-                m_timecodes.setSettings(id, s);
+                edit(tr("Edit Timecode"), [&] { m_timecodes.setSettings(id, s); });
                 if (changed) changed();
             };
             connect(rate, &QComboBox::activated, this, apply);
@@ -724,7 +546,7 @@ private:
         connect(ndiBox, &QCheckBox::toggled, this, [this, id](bool on) {
             auto s = m_timecodes.settings(id);
             s.ndi = on;
-            m_timecodes.setSettings(id, s);
+            edit(tr("Edit Timecode"), [&] { m_timecodes.setSettings(id, s); });
             if (changed) changed();
         });
         if (!anyAudio) sends->addRow(new QLabel(tr("LTC: add an audio output in Audio")));
@@ -745,12 +567,18 @@ private:
         auto *v = new QVBoxLayout(page);
         auto *form = new QFormLayout;
         nameField(form, eid, Kind::Audio);
+        // One line for each device of the machine, said to be an input, an output or both: the name is what the endpoint keeps
         auto *device = new QComboBox;
         device->addItem(tr("System default"), QStringLiteral("@default"));
-        for (const QString &n : m_dev.audioDeviceNames(true)) device->addItem(tr("In · %1").arg(n), n);
-        for (const QString &n : m_dev.audioDeviceNames(false)) device->addItem(tr("Out · %1").arg(n), n);
+        const QStringList inputs = m_dev.audioDeviceNames(true), outputs = m_dev.audioDeviceNames(false);
+        QStringList names = inputs;
+        for (const QString &n : outputs) if (!names.contains(n)) names << n;
+        for (const QString &n : names)
+            device->addItem(inputs.contains(n) && outputs.contains(n) ? tr("%1 (in/out)").arg(n) : inputs.contains(n) ? tr("%1 (in)").arg(n) : tr("%1 (out)").arg(n), n);
         const auto *e = m_dev.endpoint(eid);
-        device->setCurrentIndex(std::max(0, device->findData(e ? q(e->audioDevice) : QString())));
+        const QString kept = e ? q(e->audioDevice) : QString();
+        if (!kept.isEmpty() && device->findData(kept) < 0) device->addItem(tr("%1 (not here)").arg(kept), kept); // unplugged: still what the endpoint holds
+        device->setCurrentIndex(std::max(0, device->findData(kept)));
         form->addRow(tr("Device"), device);
         statusLabel(page, form, eid, Kind::Audio);
         connect(device, &QComboBox::activated, this, [this, eid, device] { editEndpoint(eid, [&](auto &e) { e.audioDevice = device->currentData().toString().toStdString(); }); again(Kind::Audio); });
@@ -761,7 +589,9 @@ private:
         v->addWidget(new QLabel(tr("Input level")));
         v->addWidget(level);
         v->addStretch(1);
-        if (e && device->currentData().toString() != QString() && !device->currentText().startsWith(tr("Out"))) {
+        // The level of what comes in: the system's default input, or a device that has inputs (not an output only)
+        const QString chosen = device->currentData().toString();
+        if (e && (chosen == QLatin1String("@default") || inputs.contains(chosen))) {
             auto *tap = new AudioTap(q(e->audioDevice), page);
             tap->setCallback([level](const float *s, size_t n) {
                 double sum = 0;
@@ -786,6 +616,34 @@ private:
         return QWidget::eventFilter(o, e);
     }
 
+    // The interfaces that are up, as the list offers them. True when the one chosen is not the one that was (it went away): listening starts again
+    bool fillInterfaces()
+    {
+        QStringList labels;
+        QList<int> indexes;
+        for (const auto &n : QNetworkInterface::allInterfaces()) {
+            if (!n.flags().testFlag(QNetworkInterface::IsUp)) continue;
+            for (const auto &e : n.addressEntries())
+                if (e.ip().protocol() == QAbstractSocket::IPv4Protocol) {
+                    labels << QStringLiteral("%1 · %2").arg(n.humanReadableName(), e.ip().toString());
+                    indexes << n.index();
+                }
+        }
+        QStringList have;
+        for (int i = 0; i < m_iface->count(); ++i) have << m_iface->itemText(i);
+        if (labels == have) return false;
+        const QString kept = m_iface->currentText();
+        const QSignalBlocker block(m_iface);
+        m_iface->clear();
+        for (int i = 0; i < labels.size(); ++i) m_iface->addItem(labels[i], indexes[i]);
+        int at = labels.indexOf(kept);
+        if (at < 0)
+            for (int i = 0; i < labels.size() && at < 0; ++i)
+                if (!labels[i].contains(QLatin1String("127.0.0.1"))) at = i; // the first that is not the machine itself
+        m_iface->setCurrentIndex(std::max(0, at));
+        return m_iface->currentText() != kept;
+    }
+
     // ---- DMX: the outputs, and the 512 channels of a universe to monitor and to send
     QWidget *dmxPage()
     {
@@ -801,14 +659,7 @@ private:
         // What is heard: the interface, the protocol and the universe, as the network numbers them (Art-Net from 0, sACN from 1)
         auto *bar = new QHBoxLayout;
         m_iface = new QComboBox;
-        for (const auto &n : QNetworkInterface::allInterfaces()) {
-            if (!n.flags().testFlag(QNetworkInterface::IsUp)) continue;
-            for (const auto &e : n.addressEntries())
-                if (e.ip().protocol() == QAbstractSocket::IPv4Protocol)
-                    m_iface->addItem(QStringLiteral("%1 · %2").arg(n.humanReadableName(), e.ip().toString()), n.index());
-        }
-        for (int i = 0; i < m_iface->count(); ++i)
-            if (!m_iface->itemText(i).contains(QLatin1String("127.0.0.1"))) { m_iface->setCurrentIndex(i); break; }
+        fillInterfaces();
         m_proto = new QComboBox;
         m_proto->addItems({QStringLiteral("Art-Net"), QStringLiteral("sACN")});
         m_universe = new QSpinBox;
@@ -859,6 +710,10 @@ private:
             m_universe->setRange(proto ? 1 : 0, proto ? 63999 : 32767);
         };
         const auto join = [this] { QString e; if (m_listen->isChecked() && m_proto->currentIndex() == 1 && !m_monitor.listenTo(m_universe->value(), &e)) m_error = e; };
+        m_restart = startListening;
+        auto *looking = new QTimer(this); // a cable plugged in is offered, one unplugged is let go
+        connect(looking, &QTimer::timeout, this, [this] { if (fillInterfaces()) m_restart(); });
+        looking->start(3000);
         connect(m_iface, &QComboBox::activated, this, startListening);
         connect(m_listen, &QCheckBox::toggled, this, startListening);
         connect(m_proto, &QComboBox::activated, this, [this, setProtocol, join](int proto) { m_autoSelect = false; setProtocol(proto); join(); showDmx(); });
@@ -1000,6 +855,8 @@ private:
     }
 
     dev::Devices &m_dev;
+    QUndoStack m_undo;
+    bool m_editing = false;
     Timecodes m_timecodes;
     Timeline *m_timeline = nullptr;
     pxs::dmx::Sender &m_sender;
@@ -1012,6 +869,7 @@ private:
     pxs::dmx::OutputsPanel *m_panel = nullptr;
     pxs::dmx::ChannelGrid *m_grid = nullptr;
     QSpinBox *m_universe = nullptr;
+    std::function<void()> m_restart;
     QComboBox *m_iface = nullptr, *m_proto = nullptr, *m_mode = nullptr;
     QCheckBox *m_listen = nullptr, *m_activeOnly = nullptr;
     QLabel *m_signal = nullptr, *m_diag = nullptr;

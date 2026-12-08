@@ -180,6 +180,13 @@ public:
         if (!i->second.inputKey.isEmpty() && !r.running) return i->second.last.isEmpty() ? QStringLiteral("--:--:--:--") : i->second.last;
         return Timecode::fromFrames(int64_t(std::floor(r.frames + 1e-6)), r.rate).toString();
     }
+    // Made here, a timecode is there as soon as it exists; read, it is there once its input is open (the registry knows no timecode that is not
+    // patched on a port that is open, and a generator is patched on none)
+    bool online(quint64 id) const
+    {
+        const auto i = m_timecodes.find(id);
+        return i != m_timecodes.end() && (i->second.inputKey.isEmpty() || i->second.midi || i->second.audio);
+    }
     QString listening(quint64 id) const { const auto i = m_timecodes.find(id); return i == m_timecodes.end() ? QString() : i->second.listening; }
     // What an Out patch of a device is doing
     QString status(quint64 id, const pxs::core::device::Patch &p) const
@@ -197,6 +204,21 @@ public:
         for (const auto &[id, s] : m_settings)
             all.insert(QString::number(id), QJsonObject{{"rate", int(s.rate)}, {"start", s.start}, {"run", s.run}, {"ndi", s.ndi}});
         return all;
+    }
+    // What a step to undo keeps: the settings without the transport (a clock started is not stopped by an undo)
+    QJsonObject snapshot() const
+    {
+        QJsonObject all = toJson();
+        for (auto i = all.begin(); i != all.end(); ++i) { QJsonObject o = i->toObject(); o.insert("run", false); *i = o; }
+        return all;
+    }
+    void restore(const QJsonObject &saved)
+    {
+        std::map<quint64, Settings> was;
+        was.swap(m_settings);
+        fromJson(saved);
+        for (auto &[id, s] : m_settings) s.run = was.count(id) && was[id].run;
+        sync();
     }
     void fromJson(const QJsonObject &all) // before the devices are loaded
     {
