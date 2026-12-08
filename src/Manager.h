@@ -54,6 +54,7 @@
 #include "DevicesEdit.h"
 #include "MidiMonitor.h"
 #include "QueryView.h"
+#include "RowList.h"
 
 
 class Manager : public QWidget
@@ -139,7 +140,7 @@ private:
         auto *left = new QWidget;
         auto *lv = new QVBoxLayout(left);
         lv->setContentsMargins(0, 0, 0, 0);
-        p.list = new QListWidget;
+        p.list = new rows::List(hint(kind));
         auto *add = new QPushButton(QStringLiteral("+"));
         p.remove = new QPushButton(QStringLiteral("−"));
         auto *buttons = new QHBoxLayout;
@@ -158,12 +159,46 @@ private:
         connect(p.remove, &QPushButton::clicked, this, [this, kind] { destroy(kind, current(kind)); });
         return page;
     }
-    quint64 current(Kind kind) { auto *i = m_pages[kind].list->currentItem(); return i ? i->data(Qt::UserRole).toULongLong() : 0; }
+    quint64 current(Kind kind) { auto *i = m_pages[kind].list->currentItem(); return i ? i->data(rows::Id).toULongLong() : 0; }
+    // What an empty list says
+    QString hint(Kind kind) const
+    {
+        switch (kind) {
+        case Kind::Osc: return tr("No OSC device yet.\nPress + to make a receiver to send messages to.");
+        case Kind::OscQuery: return tr("No OSCQuery server found.\nThe ones of the network appear here as they announce themselves; + adds one by host:port.");
+        case Kind::Midi: return tr("No MIDI device yet.\nPress + to make one on a port of this machine, or on the virtual port of %1.").arg(QApplication::applicationName());
+        case Kind::Timecode: return tr("No timecode yet.\nPress + to make a clock, or to read one from MIDI (MTC) or audio (LTC).");
+        case Kind::Audio: return tr("No audio device yet.\nPress + to choose one of this machine: its level shows, and a timecode can be sent on it.");
+        default: return QString();
+        }
+    }
+    // Where a row is: the address of an OSC device, the port of a MIDI one, what a timecode reads or makes, the audio device
+    QString subtitle(Kind kind, quint64 id) const
+    {
+        const auto *e = m_dev.endpoint(kind == Kind::Audio ? id : endpointOf(id));
+        switch (kind) {
+        case Kind::Osc:
+        case Kind::OscQuery: return e ? QStringLiteral("%1:%2").arg(q(e->host)).arg(e->port) : QString();
+        case Kind::Midi:
+            if (!e) return QString();
+            return e->isVirtual() ? tr("Virtual port") : e->midiPort.empty() ? tr("First port of the machine") : q(e->midiPort);
+        case Kind::Audio: return !e || e->audioDevice.empty() || e->audioDevice == "@default" ? tr("System default") : q(e->audioDevice);
+        case Kind::Timecode: {
+            const auto *d = m_dev.find(id);
+            if (d)
+                for (const auto &p : d->patches)
+                    if (p.direction == Direction::In)
+                        if (const auto *in = m_dev.endpoint(p.endpoint)) return tr("%1 · %2").arg(in->kind == Kind::Midi ? tr("MTC") : tr("LTC"), q(in->name));
+            return tr("%1 · generator").arg(Timecode::rateName(m_timecodes.settings(id).rate));
+        }
+        default: return QString();
+        }
+    }
     void select(Kind kind, quint64 id)
     {
         auto *list = m_pages[kind].list;
         for (int i = 0; i < list->count(); ++i)
-            if (list->item(i)->data(Qt::UserRole).toULongLong() == id) list->setCurrentRow(i);
+            if (list->item(i)->data(rows::Id).toULongLong() == id) list->setCurrentRow(i);
     }
     void refresh(Kind kind)
     {
@@ -173,8 +208,10 @@ private:
         const QSignalBlocker block(p.list);
         p.list->clear();
         const auto add = [&](quint64 id, const QString &name, bool online) {
-            auto *item = new QListWidgetItem((online ? QStringLiteral("● ") : QStringLiteral("○ ")) + name, p.list);
-            item->setData(Qt::UserRole, qulonglong(id));
+            auto *item = new QListWidgetItem(name, p.list);
+            item->setData(rows::Id, qulonglong(id));
+            item->setData(rows::Online, online);
+            item->setData(rows::Subtitle, subtitle(kind, id));
             if (id == now) p.list->setCurrentItem(item);
         };
         if (kind == Kind::Audio) {

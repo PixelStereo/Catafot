@@ -133,7 +133,10 @@ int main(int argc, char **argv)
         QListWidget *tcList = nullptr;
         for (auto *l : manager.findChildren<QListWidget *>()) if (l != rail && l->isVisible()) tcList = l;
         CHECK(tcList && tcList->count() == 1);
-        if (tcList && tcList->count() == 1) CHECK(tcList->item(0)->text().startsWith(QStringLiteral("● ")));
+        if (tcList && tcList->count() == 1) {
+            CHECK(tcList->item(0)->data(rows::Online).toBool());
+            CHECK(tcList->item(0)->data(rows::Subtitle).toString().contains(QStringLiteral("generator"))); // says where it comes from
+        }
     }
 
     // The audio page says what each device of the machine is, and listens only to what has an input
