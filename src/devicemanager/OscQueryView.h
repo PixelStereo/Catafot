@@ -1,4 +1,4 @@
-// The tree of an OSCQuery server with its values and a search field, and the control of the selected parameter underneath (ParameterControl,
+// The tree of an OSCQuery server with its values and a search field, and the control of the selected parameter underneath (pxs::remoteview::NodeEditor,
 // on oscquery::RemoteSource). The values pushed are collected and shown 30 times a second, and only the selected row has a control.
 #pragma once
 #include "Context.h"
@@ -13,9 +13,11 @@
 #include <QVBoxLayout>
 #include <memory>
 
-namespace devman {
+namespace pxs::remoteview {
+class NodeEditor;
+}
 
-class ParameterControl;
+namespace devman {
 
 class OscQueryView : public QWidget
 {
@@ -41,7 +43,7 @@ private:
     QLineEdit *m_search;
     QTreeWidget *m_tree;
     QVBoxLayout *m_bar;
-    QPointer<ParameterControl> m_control;
+    QPointer<pxs::remoteview::NodeEditor> m_control;
     QString m_controlPath;
     QHash<QString, QTreeWidgetItem *> m_items;
     QHash<QString, QJsonArray> m_dirty;

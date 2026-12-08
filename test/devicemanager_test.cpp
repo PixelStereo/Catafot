@@ -7,6 +7,7 @@
 #include "Pages.h"
 #include "RailIcons.h"
 
+#include <ColorPicker.h>
 #include <Fields.h>
 #include <OscCodec.h>
 #include <pxs/OscService.h>
@@ -320,6 +321,14 @@ static void oscQuery()
     auto parameter = std::make_unique<pxs::core::tree::Parameter>("level", "Level", pxs::core::tree::Parameter::Type::Float);
     parameter->range(0, 1).bind([&] { return pxs::core::Value(level); }, [&](const pxs::core::Value &v) { level = v.number().value_or(0.0); });
     tree.add("/mix/level", std::move(parameter));
+    double rgb[3] = {1, 0, 0};
+    for (int k = 0; k < 3; ++k) {
+        const std::string channel(1, "rgb"[k]);
+        auto part = std::make_unique<pxs::core::tree::Parameter>(channel, channel, pxs::core::tree::Parameter::Type::Float);
+        part->range(0, 1).extendedType("color.rgb." + channel).bind([&rgb, k] { return pxs::core::Value(rgb[k]); },
+                                                                     [&rgb, k](const pxs::core::Value &v) { rgb[k] = v.number().value_or(0.0); });
+        tree.add("/mix/color/" + channel, std::move(part));
+    }
     pxs::OscService service(&tree, "Fake");
     CHECK(service.start(0, 0, false));
 
@@ -349,6 +358,14 @@ static void oscQuery()
     pump([&] { return level > 0.99; });
     CHECK(level > 0.99);
     CHECK(wrote.contains(QStringLiteral("/mix/level")));
+    // A colour published one node per channel is one colour, from any of them
+    CHECK(view->select(QStringLiteral("/mix/color/g")));
+    settle();
+    auto *picker = view->findChild<ColorPicker *>();
+    CHECK(picker);
+    if (picker) picker->colorEdited(QColor(0, 0, 255));
+    pump([&] { return rgb[2] > 0.99 && rgb[0] < 0.01; });
+    CHECK(rgb[2] > 0.99 && rgb[0] < 0.01 && wrote.contains(QStringLiteral("/mix/color/b")));
     // Muted: the view and its connection go
     context.router.setMuted(Kind::OscQuery, true);
     settle();
