@@ -19,10 +19,13 @@
 #include <pxs/OutputsPanel.h>
 #include <pxs/Timecode.h>
 
+#include "AudioGen.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QElapsedTimer>
 #include <QFormLayout>
+#include <QGroupBox>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QJsonDocument>
@@ -765,20 +768,91 @@ private:
         statusLabel(page, form, eid, Kind::Audio);
         connect(device, &QComboBox::activated, this, [this, eid, device] { editEndpoint(eid, [&](auto &e) { e.audioDevice = device->currentData().toString().toStdString(); }); again(Kind::Audio); });
         v->addLayout(form);
+        // The level of what comes in (in dB: the bar, the peak that is held a second, and a red mark when it reached full scale)
         auto *level = new QProgressBar;
         level->setRange(0, 1000);
         level->setTextVisible(false);
+        auto *reading = new QLabel(QStringLiteral("—"));
         v->addWidget(new QLabel(tr("Input level")));
         v->addWidget(level);
+        v->addWidget(reading);
+        // The signal to send: on the output of the device, on one channel or both. It starts low
+        auto *test = new QGroupBox(tr("Test signal"));
+        auto *tf = new QFormLayout(test);
+        auto *signal = new QComboBox;
+        signal->addItem(tr("Pink noise"), int(audiogen::Signal::Pink));
+        signal->addItem(tr("White noise"), int(audiogen::Signal::White));
+        signal->addItem(tr("Tone"), int(audiogen::Signal::Tone));
+        signal->addItem(tr("Beep"), int(audiogen::Signal::Beep));
+        auto *freq = new QSpinBox;
+        freq->setRange(20, 20000);
+        freq->setValue(1000);
+        freq->setSuffix(tr(" Hz"));
+        auto *gain = new QSpinBox;
+        gain->setRange(-80, 0);
+        gain->setValue(-30);
+        gain->setSuffix(tr(" dB"));
+        auto *chans = new QComboBox;
+        chans->addItem(tr("Left and right"), int(audiogen::Channels::Both));
+        chans->addItem(tr("Left"), int(audiogen::Channels::Left));
+        chans->addItem(tr("Right"), int(audiogen::Channels::Right));
+        auto *play = new QPushButton(tr("Play"));
+        play->setCheckable(true);
+        auto *fail = new QLabel;
+        tf->addRow(tr("Signal"), signal);
+        tf->addRow(tr("Frequency"), freq);
+        tf->addRow(tr("Level"), gain);
+        tf->addRow(tr("Channels"), chans);
+        tf->addRow(play);
+        tf->addRow(fail);
+        v->addWidget(test);
         v->addStretch(1);
-        // The level of what comes in: the system's default input, or a device that has inputs (not an output only)
+        auto *player = new audiogen::Player(page);
+        const auto apply = [=] {
+            const auto sig = audiogen::Signal(signal->currentData().toInt());
+            freq->setEnabled(sig == audiogen::Signal::Tone || sig == audiogen::Signal::Beep);
+            player->configure(sig, freq->value(), gain->value(), audiogen::Channels(chans->currentData().toInt()));
+        };
+        apply();
+        for (auto *w : {static_cast<QWidget *>(signal), static_cast<QWidget *>(chans)}) connect(static_cast<QComboBox *>(w), &QComboBox::currentIndexChanged, this, apply);
+        connect(freq, &QSpinBox::valueChanged, this, apply);
+        connect(gain, &QSpinBox::valueChanged, this, apply);
+        connect(play, &QPushButton::toggled, this, [=](bool on) {
+            if (on) {
+                const QString name = device->currentData().toString();
+                if (!player->start(name, audiogen::Signal(signal->currentData().toInt()), freq->value(), gain->value(), audiogen::Channels(chans->currentData().toInt()))) {
+                    fail->setText(player->error);
+                    const QSignalBlocker b(play);
+                    play->setChecked(false);
+                    return;
+                }
+                fail->clear();
+                apply();
+            } else {
+                player->stop();
+            }
+            play->setText(on ? tr("Stop") : tr("Play"));
+        });
         const QString chosen = device->currentData().toString();
+        const bool hasOutput = chosen == QLatin1String("@default") || outputs.contains(chosen);
+        test->setVisible(hasOutput);
+        // The system's default input, or a device that has inputs (not an output only)
         if (e && (chosen == QLatin1String("@default") || inputs.contains(chosen))) {
             auto *tap = new AudioTap(q(e->audioDevice), page);
-            tap->setCallback([level](const float *s, size_t n) {
-                double sum = 0;
-                for (size_t i = 0; i < n; ++i) sum += double(s[i]) * s[i];
-                level->setValue(int(std::min(1.0, n ? std::sqrt(sum / double(n)) * 3 : 0) * 1000));
+            struct Peak { double db = -120; QElapsedTimer since; bool clipped = false; };
+            auto peak = std::make_shared<Peak>();
+            peak->since.start();
+            tap->setCallback([level, reading, peak](const float *s, size_t n) {
+                double sum = 0, top = 0;
+                for (size_t i = 0; i < n; ++i) { sum += double(s[i]) * s[i]; top = std::max(top, double(std::fabs(s[i]))); }
+                const auto db = [](double x) { return x > 1e-6 ? 20 * std::log10(x) : -120.0; };
+                const double rms = db(n ? std::sqrt(sum / double(n)) : 0), pk = db(top);
+                if (pk >= peak->db || peak->since.elapsed() > 1000) { peak->db = pk; peak->since.restart(); }
+                if (top >= 0.999) peak->clipped = true;
+                level->setValue(int(std::clamp((rms + 60) / 60, 0.0, 1.0) * 1000));
+                reading->setText(QStringLiteral("%1 dB   peak %2 dB%3").arg(rms, 0, 'f', 1).arg(peak->db, 0, 'f', 1).arg(peak->clipped ? QStringLiteral("   ● clip") : QString()));
+                reading->setStyleSheet(peak->clipped ? QStringLiteral("color: #d33") : QString());
+                if (peak->since.elapsed() > 1000) peak->clipped = false;
             });
         }
         return page;
