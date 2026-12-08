@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 
-# Release files are named Catafot-<os>-<arch>-<tag><suffix> (pxs-qt, docs/conventions.md);
+# Release files are named Synop-<os>-<arch>-<tag><suffix> (pxs-qt, docs/conventions.md);
 # a build that is not a release says "dev" in place of the tag.
 jobs:
   macos:
@@ -37,7 +37,7 @@ jobs:
           mkdir -p dist
           app_name=$(jq -r .name build/application.json)
           tag=dev; if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
-          archive="dist/Catafot-macos-${{ matrix.arch }}-$tag.zip"
+          archive="dist/Synop-macos-${{ matrix.arch }}-$tag.zip"
           scripts=third_party/pxs-qt/scripts
           cp LICENSE "build/$app_name.app/Contents/Resources/" 2>/dev/null || true
           "$scripts/package-macos.sh" build/application.json build "$archive"
@@ -46,8 +46,8 @@ jobs:
           QT_QPA_PLATFORM=offscreen PATH=/usr/bin:/bin "$RUNNER_TEMP/smoke/$app_name.app/Contents/MacOS/$app_name" --check
       - uses: actions/upload-artifact@v4
         with:
-          name: Catafot-macOS-${{ matrix.arch }}
-          path: dist/Catafot-macos-*.zip
+          name: Synop-macOS-${{ matrix.arch }}
+          path: dist/Synop-macos-*.zip
           if-no-files-found: error
 
   windows:
@@ -72,7 +72,7 @@ jobs:
           $app = Get-Content build/application.json -Raw | ConvertFrom-Json
           $appName = $app.name
           $tag = 'dev'; if ($env:GITHUB_REF_TYPE -eq 'tag') { $tag = $env:GITHUB_REF_NAME }
-          $setup = Join-Path $PWD "dist/Catafot-windows-x64-$tag-Setup.exe"
+          $setup = Join-Path $PWD "dist/Synop-windows-x64-$tag-Setup.exe"
           $exe = (Get-ChildItem build -Recurse -Filter "$appName.exe" | Select-Object -First 1).FullName
           Copy-Item $exe dist/package/
           windeployqt --release --multimedia --no-compiler-runtime "dist/package/$appName.exe"
@@ -89,10 +89,10 @@ jobs:
           choco install nsis --yes --no-progress
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $compiler = Join-Path ${env:ProgramFiles(x86)} "NSIS/makensis.exe"
-          & $compiler "/DPRODUCT=Catafot" "/DAPP_VERSION=$($app.version)" "/DAPP_EXE=$appName.exe" "/DPAYLOAD=$PWD\dist\package" "/DOUTPUT=$setup" third_party/pxs-qt/packaging/windows.nsi
+          & $compiler "/DPRODUCT=Synop" "/DAPP_VERSION=$($app.version)" "/DAPP_EXE=$appName.exe" "/DPAYLOAD=$PWD\dist\package" "/DOUTPUT=$setup" third_party/pxs-qt/packaging/windows.nsi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           # Installed in a clean folder, then started
-          $clean = Join-Path $env:RUNNER_TEMP "Catafot installed"
+          $clean = Join-Path $env:RUNNER_TEMP "Synop installed"
           $installer = Start-Process -FilePath $setup -ArgumentList "/S /CurrentUser /D=$clean" -Wait -PassThru
           if ($installer.ExitCode) { throw "Installer failed: $($installer.ExitCode)" }
           $installed = Join-Path $clean "app/$appName.exe"
@@ -102,7 +102,7 @@ jobs:
           $process = Start-Process -FilePath $installed -WorkingDirectory $clean -ArgumentList "--check" -Wait -PassThru
           if ($process.ExitCode) { throw "Installed app self-test failed: $($process.ExitCode)" }
       - uses: actions/upload-artifact@v4
-        with: { name: Catafot-Windows, path: 'dist/Catafot-windows-x64-*-Setup.exe', if-no-files-found: error }
+        with: { name: Synop-Windows, path: 'dist/Synop-windows-x64-*-Setup.exe', if-no-files-found: error }
 
   # Debian 12 (glibc 2.36, Qt 6.4): what Raspberry Pi OS runs, so the AppImage starts on it and on newer systems
   linux:
@@ -129,7 +129,7 @@ jobs:
       - name: Build
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCATAFOT_BUILD_TESTS=ON
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSYNOP_BUILD_TESTS=ON
           cmake --build build
       - name: Tests
         run: ctest --test-dir build --output-on-failure
@@ -140,29 +140,29 @@ jobs:
           mkdir -p dist
           app_name=$(jq -r .name build/application.json)
           tag=dev; if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
-          base="dist/Catafot-linux-${{ matrix.arch }}-$tag"
+          base="dist/Synop-linux-${{ matrix.arch }}-$tag"
           wget -q "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-${{ matrix.tools }}.AppImage"
           wget -q "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-${{ matrix.tools }}.AppImage"
           chmod +x linuxdeploy-*.AppImage
-          cat > Catafot.desktop <<DESKTOP
+          cat > Synop.desktop <<DESKTOP
           [Desktop Entry]
           Type=Application
-          Name=Catafot
+          Name=Synop
           Comment=What OSC, MIDI and DMX are saying, in one window
-          Exec=catafot
-          Icon=catafot
+          Exec=synop
+          Icon=synop
           Categories=AudioVideo;
           DESKTOP
-          sed -i 's/^ *//' Catafot.desktop
-          cp packaging/catafot.png catafot.png
-          cp "build/$app_name" build/catafot
+          sed -i 's/^ *//' Synop.desktop
+          cp packaging/synop.png synop.png
+          cp "build/$app_name" build/synop
           mkdir -p AppDir && cp LICENSE AppDir/
           export QMAKE=/usr/lib/qt6/bin/qmake6
           export EXTRA_QT_PLUGINS="multimedia"
           export EXTRA_PLATFORM_PLUGINS="libqoffscreen.so" # the smoke test runs without a display
           export LINUXDEPLOY_OUTPUT_VERSION="$tag"
-          ./linuxdeploy-${{ matrix.tools }}.AppImage --appdir AppDir -e build/catafot -d Catafot.desktop -i catafot.png --plugin qt --output appimage
-          mv Catafot*.AppImage "$base.AppImage"
+          ./linuxdeploy-${{ matrix.tools }}.AppImage --appdir AppDir -e build/synop -d Synop.desktop -i synop.png --plugin qt --output appimage
+          mv Synop*.AppImage "$base.AppImage"
           tar -czf "$base.tar.gz" -C AppDir .
       - name: Smoke test
         shell: bash # the Debian container's sh has no pipefail
@@ -171,13 +171,13 @@ jobs:
         run: |
           set -euo pipefail
           export QT_QPA_PLATFORM=offscreen
-          ./dist/Catafot-linux-${{ matrix.arch }}-*.AppImage --check
+          ./dist/Synop-linux-${{ matrix.arch }}-*.AppImage --check
       - uses: actions/upload-artifact@v4
         with:
-          name: Catafot-Linux-${{ matrix.arch }}
+          name: Synop-Linux-${{ matrix.arch }}
           path: |
-            dist/Catafot-linux-*.AppImage
-            dist/Catafot-linux-*.tar.gz
+            dist/Synop-linux-*.AppImage
+            dist/Synop-linux-*.tar.gz
           if-no-files-found: error
 
   release:
@@ -195,14 +195,14 @@ jobs:
         run: |
           set -euo pipefail
           t="$GITHUB_REF_NAME"
-          assets=("dist/Catafot-macos-arm64-$t.zip" "dist/Catafot-macos-x64-$t.zip" "dist/Catafot-windows-x64-$t-Setup.exe"
-                  "dist/Catafot-linux-x64-$t.AppImage" "dist/Catafot-linux-x64-$t.tar.gz"
-                  "dist/Catafot-linux-arm64-$t.AppImage" "dist/Catafot-linux-arm64-$t.tar.gz")
+          assets=("dist/Synop-macos-arm64-$t.zip" "dist/Synop-macos-x64-$t.zip" "dist/Synop-windows-x64-$t-Setup.exe"
+                  "dist/Synop-linux-x64-$t.AppImage" "dist/Synop-linux-x64-$t.tar.gz"
+                  "dist/Synop-linux-arm64-$t.AppImage" "dist/Synop-linux-arm64-$t.tar.gz")
           for asset in "${assets[@]}"; do test -s "$asset"; done
           if gh release view "$t" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$t" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$t" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Catafot $t"
+            gh release create "$t" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Synop $t"
           fi
 
   # The download links of the README and the VERSION file follow the release
@@ -212,6 +212,6 @@ jobs:
       contents: write
     uses: PixelStereo/pxs-qt/.github/workflows/release-downloads.yml@v0.75.1
     with:
-      app: Catafot
+      app: Synop
       platforms: mac,win,linux,rpi
       pxs-ref: v0.75.1

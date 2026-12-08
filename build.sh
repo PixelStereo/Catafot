@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds Catafot and opens it: ./build.sh   (CMAKE_PREFIX_PATH=... if Qt is not found)
+# Builds Synop and opens it: ./build.sh   (CMAKE_PREFIX_PATH=... if Qt is not found)
 set -e
 root=$(cd "$(dirname "$0")" && pwd)
 git -C "$root" submodule update --init --recursive

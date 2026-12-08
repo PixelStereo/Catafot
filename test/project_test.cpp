@@ -18,7 +18,7 @@ int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
     QTemporaryDir dir;
-    const QString path = dir.filePath(QStringLiteral("catafot.json"));
+    const QString path = dir.filePath(QStringLiteral("synop.json"));
     QString problem;
 
     // Nothing yet: empty, and nothing to say
@@ -37,7 +37,7 @@ int main(int argc, char **argv)
     CHECK(project::save(path, QJsonObject{{"registry", QJsonObject{{"a", 2}}}}));
     CHECK(project::load(path).value("registry").toObject().value("a").toInt() == 2);
 
-    // A file of the first Catafot, with no version, is read
+    // A file of the first Synop, with no version, is read
     write(path, "{\"registry\":{\"a\":3}}");
     CHECK(project::load(path, &problem).value("registry").toObject().value("a").toInt() == 3 && problem.isEmpty());
 
@@ -50,7 +50,7 @@ int main(int argc, char **argv)
     CHECK(aside.open(QIODevice::ReadOnly) && aside.readAll() == "{\"registry\": {");
     aside.close();
 
-    // Made by a newer Catafot: kept as it is, not overwritten by this one
+    // Made by a newer Synop: kept as it is, not overwritten by this one
     write(path, "{\"version\":99,\"registry\":{}}");
     problem.clear();
     CHECK(project::load(path, &problem).isEmpty() && problem.contains(QStringLiteral("newer")));
@@ -58,9 +58,22 @@ int main(int argc, char **argv)
 
     // A path that cannot be written says why, and the file that is there stays
     CHECK(project::save(path, QJsonObject{{"registry", QJsonObject()}}));
-    CHECK(!project::save(dir.filePath(QStringLiteral("no/such/folder/catafot.json")), QJsonObject(), &error) && !error.isEmpty());
+    CHECK(!project::save(dir.filePath(QStringLiteral("no/such/folder/synop.json")), QJsonObject(), &error) && !error.isEmpty());
     CHECK(QFile::exists(path));
 
+    // A file kept under a former name is copied once, never over a file that is there
+    {
+        QTemporaryDir other;
+        const QString former = other.filePath(QStringLiteral("catafot.json")), target = other.filePath(QStringLiteral("synop.json"));
+        write(former, "{\"registry\":{\"a\":7}}");
+        CHECK(project::adopt(former, target));
+        CHECK(QFile::exists(former)); // the old one stays
+        CHECK(project::load(target).value("registry").toObject().value("a").toInt() == 7);
+        write(former, "{\"registry\":{\"a\":8}}");
+        CHECK(!project::adopt(former, target));
+        CHECK(project::load(target).value("registry").toObject().value("a").toInt() == 7);
+        CHECK(!project::adopt(other.filePath(QStringLiteral("none.json")), other.filePath(QStringLiteral("x.json"))));
+    }
     std::printf(failures ? "%d failure(s)\n" : "project: ok\n", failures);
     return failures ? 1 : 0;
 }

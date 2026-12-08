@@ -266,7 +266,7 @@ public:
             }
             streams.push_back(std::move(stream));
 
-            const QString source = QStringLiteral("Catafot ") + QString::fromStdString(d->name);
+            const QString source = QStringLiteral("Synop ") + QString::fromStdString(d->name);
             if (!s.ndi) t.ndi.reset();
             else if (!t.ndi || t.ndi->name() != source) {
                 t.ndi.reset();
