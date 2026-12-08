@@ -22,13 +22,6 @@ inline bool save(const QString &path, QJsonObject content, QString *error = null
     return true;
 }
 
-// A file kept under a former name of the application (Catafot) comes along: copied, the old one left where it is, and only
-// when there is no file yet. True when it was copied
-inline bool adopt(const QString &former, const QString &path)
-{
-    return !QFile::exists(path) && QFile::exists(former) && QFile::copy(former, path);
-}
-
 // The content of the file; empty when there is none. One that is not a project (damaged, or made by a newer Synop) is moved to
 // "<name>.unreadable" and the reason goes in `problem`
 inline QJsonObject load(const QString &path, QString *problem = nullptr)

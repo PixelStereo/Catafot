@@ -29,8 +29,6 @@ int main(int argc, char **argv)
     // What was made by hand is kept: the devices and the DMX outputs
     QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation));
     const QString file = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/synop.json");
-    // Named Catafot before: its file is taken over the first time
-    project::adopt(QFileInfo(file).dir().absoluteFilePath(QStringLiteral("../Catafot/catafot.json")), file);
     QString problem;
     const QJsonObject o = project::load(file, &problem);
     if (!problem.isEmpty()) qWarning("%s", qPrintable(problem));

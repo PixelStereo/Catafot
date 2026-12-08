@@ -61,19 +61,6 @@ int main(int argc, char **argv)
     CHECK(!project::save(dir.filePath(QStringLiteral("no/such/folder/synop.json")), QJsonObject(), &error) && !error.isEmpty());
     CHECK(QFile::exists(path));
 
-    // A file kept under a former name is copied once, never over a file that is there
-    {
-        QTemporaryDir other;
-        const QString former = other.filePath(QStringLiteral("catafot.json")), target = other.filePath(QStringLiteral("synop.json"));
-        write(former, "{\"registry\":{\"a\":7}}");
-        CHECK(project::adopt(former, target));
-        CHECK(QFile::exists(former)); // the old one stays
-        CHECK(project::load(target).value("registry").toObject().value("a").toInt() == 7);
-        write(former, "{\"registry\":{\"a\":8}}");
-        CHECK(!project::adopt(former, target));
-        CHECK(project::load(target).value("registry").toObject().value("a").toInt() == 7);
-        CHECK(!project::adopt(other.filePath(QStringLiteral("none.json")), other.filePath(QStringLiteral("x.json"))));
-    }
     std::printf(failures ? "%d failure(s)\n" : "project: ok\n", failures);
     return failures ? 1 : 0;
 }
