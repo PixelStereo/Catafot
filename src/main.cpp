@@ -33,7 +33,9 @@ int main(int argc, char **argv)
         QList<pxs::dmx::Output> outputs;
         for (const auto &v : o.value("dmx_outputs").toArray()) outputs.append(pxs::dmx::Output::fromJson(v.toObject()));
         manager.setOutputs(outputs);
+        manager.timecodes().fromJson(o.value("timecodes").toObject());
         devices.fromJson(o.value("registry").toObject());
+        manager.timeline().fromJson(o.value("timeline").toObject());
     }
     devices.setApplicationMidi(QStringLiteral("Catafot")); // its own ports for others to see: "Catafot Midi In" / "Out"
     QTimer save;
@@ -43,7 +45,7 @@ int main(int argc, char **argv)
         QJsonArray outputs;
         for (const auto &o : manager.outputs()) outputs.append(o.toJson());
         QFile out(file);
-        if (out.open(QIODevice::WriteOnly)) out.write(QJsonDocument(QJsonObject{{"registry", devices.toJson()}, {"dmx_outputs", outputs}}).toJson());
+        if (out.open(QIODevice::WriteOnly)) out.write(QJsonDocument(QJsonObject{{"registry", devices.toJson()}, {"dmx_outputs", outputs}, {"timecodes", manager.timecodes().toJson()}, {"timeline", manager.timeline().toJson()}}).toJson());
     });
     QObject::connect(&devices, &pxs::devices::Devices::changed, &save, QOverload<>::of(&QTimer::start));
     manager.changed = [&] { save.start(); };

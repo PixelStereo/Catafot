@@ -1,5 +1,5 @@
 #pragma once
-// The events shown in the Logs panel (OSC in / out, MIDI in, keyboard): a bounded ring, written from any thread at a
+// The events shown in the Logs panel (OSC and MIDI in / out, keyboard, DMX and timecode in): a bounded ring, written from any thread at a
 // cost that does not depend on the traffic, read by the interface a few times a second.
 //
 //  - Every message is its own line: repeats are never merged.
@@ -19,7 +19,7 @@
 class EventLog
 {
 public:
-    enum Channel { OscIn = 0, OscOut, MidiIn, MidiOut, Keyboard, ChannelCount };
+    enum Channel { OscIn = 0, OscOut, MidiIn, MidiOut, Keyboard, DmxIn, TimecodeIn, ChannelCount };
     static QString channelName(int c);        // "OSC IN"…
     static int channelOf(const QString &name); // -1: not one of them
 

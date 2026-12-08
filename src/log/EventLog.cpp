@@ -4,7 +4,7 @@
 #include <QDateTime>
 #include <algorithm>
 
-static const char *const kNames[EventLog::ChannelCount] = {"OSC IN", "OSC OUT", "MIDI IN", "MIDI OUT", "KEYBOARD"};
+static const char *const kNames[EventLog::ChannelCount] = {"OSC IN", "OSC OUT", "MIDI IN", "MIDI OUT", "KEYBOARD", "DMX IN", "TIMECODE"};
 
 QString EventLog::channelName(int c)
 {
