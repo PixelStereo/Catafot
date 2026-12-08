@@ -1,5 +1,5 @@
 // The timeline of pxs-qt (its editor: keys or a wave on each track, its transport) driving what a track is aimed at:
-//  - a MIDI port: a channel, and a control change, the pitch bend, the pressure, a program change, or a note (a flag in an event track);
+//  - a MIDI port: a channel, and a control change, the pitch bend, the pressure, a program change, or a note (flags only);
 //  - an OSC port: an address, over the range typed (a float);
 //  - the DMX: a channel of a universe (0 to 255), taken as the grid does (the channel is ours until it is let go).
 // A track says which in two words, as the timelines of pxs-qt do: its holder (the port of the Device Manager, 0 for the DMX) and its
@@ -148,7 +148,15 @@ private:
             const auto it = ranges.find({holder, path});
             return it != ranges.end() ? it->second : timelinepath::defaultRange(path);
         }
-        // A flag of an event track sets a number (a note's velocity)
+        // A note is sent once (flags), a program is not interpolated: every number between two programs would be one more change
+        TrackModes trackModes(quint64, const QString &path) const override
+        {
+            timelinepath::Midi m;
+            if (!timelinepath::parseMidi(path, &m)) return {};
+            if (m.what == QLatin1String("note")) return {false, false};
+            return {m.what != QLatin1String("program"), true};
+        }
+        // A flag sets a number (a note's velocity)
         bool parameterInfo(quint64 holder, const QString &path, ParamInfo *info) const override
         {
             const auto r = range(holder, path);
@@ -223,6 +231,7 @@ private:
         }
         timelinepath::Midi m;
         if (!timelinepath::parseMidi(path, &m)) return problem(tr("%1: not a MIDI target").arg(path));
+        if (!event && m.what == QLatin1String("note")) return problem(tr("%1: a note is sent by flags, uncheck Interpolate and Hold").arg(path));
         const int level = std::lround(value);
         if (!event && m.what != QLatin1String("note") && m_last.count({holder, path}) && m_last[{holder, path}] == level) return false;
         m_last[{holder, path}] = level;
@@ -445,14 +454,17 @@ private:
             if (kind == pxs::devices::Kind::Osc) m_tl->m_host.ranges[{holder, path}] = {std::min(m_min->value(), m_max->value()), std::max(m_min->value(), m_max->value())};
             t.layer = holder;
             t.param = path;
-            t.event = kind == pxs::devices::Kind::Midi && m_what->currentData().toString() == QLatin1String("note");
+            const bool note = kind == pxs::devices::Kind::Midi && m_what->currentData().toString() == QLatin1String("note");
+            const TrackModes modes = m_tl->m_host.trackModes(holder, path);
+            if (!modes.interpolate) t.interpolate = false;
+            if (!modes.hold) t.hold = false;
             if (portChanged || t.keys.empty()) {
                 const auto r = m_tl->m_host.range(holder, path);
                 t.center = (r.first + r.second) / 2;
                 t.amplitude = (r.second - r.first) / 2;
                 if (t.keys.empty() && !t.oscillator) {
                     pxs::core::timeline::Key k;
-                    k.v = t.event ? std::min(100.0, r.second) : t.center;
+                    k.v = note ? std::min(100.0, r.second) : t.center;
                     t.keys = {k};
                 }
             }
