@@ -12,8 +12,9 @@ A rail of kinds, each with a list on the left and the page of the selected row o
 - **OSCQuery:** the servers found by mDNS, or added by `host:port`; the tree with live values, a search field, and the control of the selected parameter (pxs slider or number, switch, button, text or JSON arguments).
 - **MIDI:** a port (or the virtual one of Catafot), patched In and Out, and what comes in.
 - **DMX:** the Art-Net and sACN outputs, and the 512-channel grid of a universe: monitor the network, click channels to send them.
-- **Timecode:** read from a MIDI port (MTC) or an audio input (LTC).
+- **Timecode:** read from a MIDI port (MTC) or an audio input (LTC), or made here (rate, start, run); sent as MTC to MIDI ports, as LTC to a channel of audio outputs, and as ATC in an NDI source (needs the NDI Runtime).
 - **Audio:** a device of the machine and the level of its input.
+- **Timeline:** MIDI messages of every kind (on one or several channels) and OSC messages with every argument type, at a time or over a length with a value going from one number to another, to the ports of the manager.
 
 What is made by hand is kept between launches.
 

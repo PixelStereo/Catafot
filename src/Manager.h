@@ -1,10 +1,13 @@
 // The Device Manager of Catafot: a rail of kinds (OSC, OSCQuery, MIDI, DMX, Timecode, Audio). Devices and ports are one thing here: a row is a
 // device with the endpoint it is patched on, made and removed together. The page of a row shows what pxs-qt gives for its kind: an OSC receiver
 // to write to, the tree of an OSCQuery server with its controls, a MIDI port and what comes in, the DMX outputs with the 512-channel grid to send
-// and monitor, a timecode read from MIDI (MTC) or audio (LTC), an audio device and its level.
+// and monitor, a timecode read from MIDI (MTC) or audio (LTC) or made here and sent as MTC, LTC and ATC, an audio device and its level.
 #pragma once
-#include "EventLog.h"
+#include "Common.h"
 #include "LogPanel.h"
+#include "Messages.h"
+#include "Timecodes.h"
+#include "Timeline.h"
 
 #include <Fields.h>
 #include <pxs/ChannelGrid.h>
@@ -17,8 +20,6 @@
 #include <pxs/Timecode.h>
 
 #include <QApplication>
-#include <QAudioDevice>
-#include <QAudioSource>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFormLayout>
@@ -53,52 +54,52 @@ using Patch = pxs::core::device::Patch;
 
 inline QString q(const std::string &s) { return QString::fromStdString(s); }
 inline QString json(const QJsonArray &v) { return QString::fromUtf8(QJsonDocument(v).toJson(QJsonDocument::Compact)); }
-// One line of the Log panel (a channel nobody looks at is not even formatted)
-inline void logEvent(int channel, const std::function<QString()> &line)
-{
-    if (EventLog::instance().wants(channel)) EventLog::instance().append(channel, line());
-}
-
-// A microphone or line input read as mono floats, whatever format the system offers
-class AudioTap : public QObject
+// Every MIDI input of the machine and the application's virtual ones, each message in the Log as it came. Looked for again
+// every few seconds, so that a controller plugged in is heard.
+class MidiMonitor : public QObject
 {
 public:
-    AudioTap(const QString &device, QObject *parent = nullptr) : QObject(parent)
+    explicit MidiMonitor(QObject *parent = nullptr) : QObject(parent)
     {
-        QAudioDevice d = QMediaDevices::defaultAudioInput();
-        for (const auto &x : QMediaDevices::audioInputs())
-            if (x.description() == device) d = x;
-        m_format = d.preferredFormat();
-        m_source = new QAudioSource(d, m_format, this);
-        if ((m_io = m_source->start())) connect(m_io, &QIODevice::readyRead, this, [this] { read(); });
+        connect(&m_scan, &QTimer::timeout, this, [this] { scan(); });
+        m_scan.start(2000);
+        scan();
     }
-    int sampleRate() const { return m_format.sampleRate(); }
-    void setCallback(std::function<void(const float *, size_t)> cb) { m_cb = std::move(cb); }
+    ~MidiMonitor() override
+    {
+        for (auto &[name, s] : m_hardware) s.first->stop(s.second);
+        for (auto &[name, s] : m_virtual)
+            if (auto in = s.first.lock()) in->stop(s.second);
+    }
 
 private:
-    void read()
+    static int listen(pxs::midi::SharedInput &in)
     {
-        const QByteArray b = m_io->readAll();
-        const int channels = std::max(1, m_format.channelCount()), width = m_format.bytesPerSample();
-        const size_t frames = size_t(b.size()) / size_t(channels * width);
-        m_buf.resize(frames);
-        for (size_t i = 0; i < frames; ++i) {
-            const char *p = b.constData() + i * size_t(channels * width);
-            switch (m_format.sampleFormat()) {
-            case QAudioFormat::Float: memcpy(&m_buf[i], p, sizeof(float)); break;
-            case QAudioFormat::Int16: m_buf[i] = float(*reinterpret_cast<const qint16 *>(p)) / 32768.f; break;
-            case QAudioFormat::Int32: m_buf[i] = float(*reinterpret_cast<const qint32 *>(p)) / 2147483648.f; break;
-            case QAudioFormat::UInt8: m_buf[i] = (float(*reinterpret_cast<const quint8 *>(p)) - 128.f) / 128.f; break;
-            default: m_buf[i] = 0;
-            }
-        }
-        if (m_cb) m_cb(m_buf.data(), frames);
+        return in.listen([name = in.name()](const uint8_t *m, size_t n) {
+            logEvent(EventLog::MidiIn, [&] { return name + QStringLiteral(" · ") + midiText(m, n); });
+        });
     }
-    QAudioFormat m_format;
-    QAudioSource *m_source = nullptr;
-    QIODevice *m_io = nullptr;
-    std::vector<float> m_buf;
-    std::function<void(const float *, size_t)> m_cb;
+    void scan()
+    {
+        for (auto it = m_virtual.begin(); it != m_virtual.end();) it = it->second.first.expired() ? m_virtual.erase(it) : std::next(it);
+        for (const auto &in : pxs::midi::openVirtualInputs())
+            if (!m_virtual.count(in->name())) m_virtual.emplace(in->name(), std::make_pair(in, listen(*in)));
+        const QStringList names = pxs::midi::inputNames();
+        for (auto it = m_hardware.begin(); it != m_hardware.end();) {
+            if (names.contains(it->first)) { ++it; continue; }
+            it->second.first->stop(it->second.second);
+            it = m_hardware.erase(it);
+        }
+        if (names == m_tried) return; // a port that did not open is only tried again when the ports change
+        m_tried = names;
+        for (const QString &name : names)
+            if (!m_hardware.count(name))
+                if (auto in = pxs::midi::openInput(name, nullptr)) m_hardware.emplace(name, std::make_pair(in, listen(*in)));
+    }
+    QTimer m_scan;
+    QStringList m_tried;
+    std::map<QString, std::pair<std::shared_ptr<pxs::midi::SharedInput>, int>> m_hardware;
+    std::map<QString, std::pair<std::weak_ptr<pxs::midi::SharedInput>, int>> m_virtual;
 };
 
 // The tree of an OSCQuery server with its values, and the control of the selected parameter underneath. One widget per row would be
@@ -268,7 +269,7 @@ class Manager : public QWidget
 public:
     std::function<void()> changed; // the DMX outputs were edited (the devices say it themselves)
 
-    Manager(dev::Devices &devices, pxs::dmx::Sender &sender) : m_dev(devices), m_sender(sender)
+    Manager(dev::Devices &devices, pxs::dmx::Sender &sender) : m_dev(devices), m_sender(sender), m_timecodes(devices)
     {
         m_devices_audio();
         auto *layout = new QHBoxLayout(this);
@@ -285,12 +286,12 @@ public:
             m_rail->addItem(k.name);
             m_stack->addWidget(k.kind == Kind::Dmx ? dmxPage() : listPage(k.kind));
         }
+        m_rail->addItem(QStringLiteral("Timeline"));
+        m_timeline = new Timeline(m_dev);
+        m_timeline->changed = [this] { if (changed) changed(); };
+        m_stack->addWidget(m_timeline);
         m_rail->addItem(QStringLiteral("Log"));
         m_stack->addWidget(new LogPanel);
-        m_midiIn.setCallback([](const InteractionEvent &e) {
-            logEvent(EventLog::MidiIn, [&] { return QStringLiteral("%1 · %2 = %3").arg(e.port, e.describe()).arg(e.value, 0, 'f', 3); });
-        });
-        m_midiIn.setWanted(true);
         connect(m_rail, &QListWidget::currentRowChanged, m_stack, &QStackedWidget::setCurrentIndex);
         m_rail->setCurrentRow(1);
         connect(&m_dev, &dev::Devices::changed, this, [this] { for (auto &p : m_pages) refresh(p.first); });
@@ -298,6 +299,8 @@ public:
     }
 
     QList<pxs::dmx::Output> outputs() const { return m_outputs; }
+    Timecodes &timecodes() { return m_timecodes; }
+    Timeline &timeline() { return *m_timeline; }
     // "DMX 1", "DMX 2"…: what the panel names a new output ("Art-Net 1", "sACN 2") says a protocol that the output can change
     static bool numbered(QList<pxs::dmx::Output> &list)
     {
@@ -591,8 +594,11 @@ private:
             }
             if (!*output) return problem->setText(err.isEmpty() ? tr("The port cannot be opened.") : err);
             problem->clear();
-            (*output)->send(pxs::midi::controlChange(channel->value(), number->value(), level->value() / 127.0));
-            logEvent(EventLog::MidiOut, [&] { return QStringLiteral("%1 · MIDI · ch %2 · CC %3 = %4").arg(portName).arg(channel->value()).arg(number->value()).arg(level->value() / 127.0, 0, 'f', 3); });
+            const auto message = pxs::midi::controlChange(channel->value(), number->value(), level->value() / 127.0);
+            (*output)->send(message);
+            const auto *sent = m_dev.endpoint(eid);
+            const QString to = sent && sent->isVirtual() ? q(pxs::core::device::virtualPortName(*sent, Direction::Out)) : portName;
+            logEvent(EventLog::MidiOut, [&] { return to + QStringLiteral(" · ") + midiText(message.data(), message.size()); });
         });
         return page;
     }
@@ -603,48 +609,133 @@ private:
         auto *v = new QVBoxLayout(page);
         auto *form = new QFormLayout;
         nameField(form, id, Kind::Timecode);
-        auto *source = new QComboBox;
-        source->addItem(tr("None"), qulonglong(0));
         const auto *d = m_dev.find(id);
-        const quint64 now = d && !d->patches.empty() ? d->patches.front().endpoint : 0;
-        for (const auto *e : m_dev.endpoints())
-            if (e->kind == Kind::Midi || e->kind == Kind::Audio) source->addItem(QStringLiteral("%1 · %2").arg(e->kind == Kind::Midi ? QStringLiteral("MTC") : QStringLiteral("LTC"), q(e->name)), qulonglong(e->id));
-        source->setCurrentIndex(std::max(0, source->findData(qulonglong(now))));
-        form->addRow(tr("Read from"), source);
+        if (!d) return page;
+        quint64 in = 0;
+        for (const auto &p : d->patches)
+            if (p.direction == Direction::In) in = p.endpoint;
+
+        auto *source = new QComboBox;
+        source->addItem(tr("Generator"), qulonglong(0));
+        const QStringList inputs = m_dev.audioDeviceNames(true), outputs = m_dev.audioDeviceNames(false);
+        for (const auto *e : m_dev.endpoints()) {
+            if (e->kind == Kind::Midi) source->addItem(tr("MTC · %1").arg(q(e->name)), qulonglong(e->id));
+            if (e->kind == Kind::Audio && (e->audioDevice == "@default" || inputs.contains(q(e->audioDevice)))) source->addItem(tr("LTC · %1").arg(q(e->name)), qulonglong(e->id));
+        }
+        source->setCurrentIndex(std::max(0, source->findData(qulonglong(in))));
+        form->addRow(tr("Source"), source);
+        connect(source, &QComboBox::activated, this, [this, id, source] {
+            const quint64 eid = source->currentData().toULongLong();
+            editDevice(id, [&](auto &d) {
+                d.patches.erase(std::remove_if(d.patches.begin(), d.patches.end(), [](const Patch &p) { return p.direction == Direction::In; }), d.patches.end());
+                if (eid) d.patches.push_back(Patch{eid, Direction::In});
+            });
+            again(Kind::Timecode);
+        });
+
+        if (in) {
+            form->addRow(tr("Listening to"), new QLabel(m_timecodes.listening(id)));
+        } else {
+            const auto s = m_timecodes.settings(id);
+            auto *rate = new QComboBox;
+            for (int r = 0; r < 4; ++r) rate->addItem(Timecode::rateName(TcRate(r)));
+            rate->setCurrentIndex(int(s.rate));
+            auto *start = new QLineEdit(s.start);
+            auto *run = new QCheckBox(tr("Run"));
+            run->setChecked(s.run);
+            auto *back = new QPushButton(tr("Back to start"));
+            auto *row = new QHBoxLayout;
+            row->addWidget(run);
+            row->addWidget(back);
+            row->addStretch(1);
+            form->addRow(tr("Rate"), rate);
+            form->addRow(tr("Start"), start);
+            form->addRow(QString(), row);
+            const auto apply = [this, id, rate, start, run] {
+                auto s = m_timecodes.settings(id);
+                s.rate = TcRate(rate->currentIndex());
+                if (Timecode::parse(start->text(), s.rate)) s.start = start->text();
+                else start->setText(s.start);
+                s.run = run->isChecked();
+                m_timecodes.setSettings(id, s);
+                if (changed) changed();
+            };
+            connect(rate, &QComboBox::activated, this, apply);
+            connect(start, &QLineEdit::editingFinished, this, apply);
+            connect(run, &QCheckBox::toggled, this, apply);
+            connect(back, &QPushButton::clicked, this, [this, id] { m_timecodes.locate(id); });
+        }
         v->addLayout(form);
-        auto *clock = new QLabel(QStringLiteral("--:--:--:--"));
+
+        auto *clock = new QLabel(m_timecodes.text(id));
         QFont f = clock->font();
         f.setPointSize(48);
         f.setFamilies({QStringLiteral("Menlo"), QStringLiteral("Consolas"), QStringLiteral("monospace")});
         clock->setFont(f);
         clock->setAlignment(Qt::AlignCenter);
         v->addWidget(clock, 1);
-        connect(source, &QComboBox::activated, this, [this, id, source] {
-            const quint64 eid = source->currentData().toULongLong();
-            editDevice(id, [&](auto &d) { d.patches.clear(); if (eid) d.patches.push_back(Patch{eid, Direction::In}); });
-            again(Kind::Timecode);
-        });
-        const auto *e = m_dev.endpoint(now);
-        if (e && e->kind == Kind::Midi && !e->isVirtual()) {
-            QString err;
-            if (auto input = pxs::midi::openInput(q(e->midiPort), &err)) {
-                auto decoder = std::make_shared<mtc::Decoder>();
-                QPointer<QLabel> target = clock;
-                const int token = input->listen([decoder, target](const uint8_t *msg, size_t len) {
-                    if (!decoder->push(msg, len) || !decoder->current()) return;
-                    const QString text = decoder->current()->toString();
-                    if (target) QMetaObject::invokeMethod(target, [target, text] { if (target) target->setText(text); }, Qt::QueuedConnection);
+
+        // Where it is sent: MTC on MIDI ports, LTC on a channel of audio outputs, ATC in an NDI source
+        auto *sends = new QFormLayout;
+        v->addWidget(new QLabel(tr("Send to")));
+        v->addLayout(sends);
+        std::vector<std::pair<QLabel *, Patch>> states;
+        bool anyAudio = false;
+        for (const auto *e : m_dev.endpoints()) {
+            const bool midi = e->kind == Kind::Midi;
+            if (!midi && !(e->kind == Kind::Audio && (e->audioDevice == "@default" || outputs.contains(q(e->audioDevice))))) continue;
+            anyAudio = anyAudio || !midi;
+            Patch patch{e->id, Direction::Out};
+            bool on = false;
+            for (const auto &p : d->patches)
+                if (p.direction == Direction::Out && p.endpoint == e->id) { patch = p; on = true; }
+            auto *box = new QCheckBox((midi ? tr("MTC · %1") : tr("LTC · %1")).arg(q(e->name)));
+            box->setChecked(on);
+            auto *channel = new QSpinBox;
+            channel->setRange(1, 64);
+            channel->setPrefix(tr("channel "));
+            channel->setValue(patch.channel);
+            channel->setVisible(!midi);
+            auto *state = new QLabel;
+            auto *row = new QHBoxLayout;
+            row->addWidget(channel);
+            row->addWidget(state, 1);
+            sends->addRow(box, row);
+            if (on) states.push_back({state, patch});
+            const quint64 eid = e->id;
+            const auto apply = [this, id, eid, box, channel] {
+                editDevice(id, [&](auto &d) {
+                    d.patches.erase(std::remove_if(d.patches.begin(), d.patches.end(), [eid](const Patch &p) { return p.direction == Direction::Out && p.endpoint == eid; }), d.patches.end());
+                    if (box->isChecked()) {
+                        Patch p{eid, Direction::Out};
+                        p.channel = channel->value();
+                        d.patches.push_back(p);
+                    }
                 });
-                connect(page, &QObject::destroyed, [input, token] { input->stop(token); });
-            }
-        } else if (e && e->kind == Kind::Audio) {
-            auto *tap = new AudioTap(q(e->audioDevice), page);
-            auto decoder = std::make_shared<ltc::Decoder>(tap->sampleRate());
-            tap->setCallback([decoder, clock](const float *samples, size_t n) {
-                decoder->push(samples, n);
-                if (const auto tc = decoder->take()) clock->setText(tc->toString());
-            });
+                again(Kind::Timecode);
+            };
+            connect(box, &QCheckBox::toggled, this, apply);
+            connect(channel, &QSpinBox::editingFinished, this, [apply, box, channel, was = patch.channel] { if (box->isChecked() && channel->value() != was) apply(); });
         }
+        auto *ndiBox = new QCheckBox(tr("ATC · NDI"));
+        ndiBox->setChecked(m_timecodes.settings(id).ndi);
+        auto *ndiState = new QLabel;
+        sends->addRow(ndiBox, ndiState);
+        connect(ndiBox, &QCheckBox::toggled, this, [this, id](bool on) {
+            auto s = m_timecodes.settings(id);
+            s.ndi = on;
+            m_timecodes.setSettings(id, s);
+            if (changed) changed();
+        });
+        if (!anyAudio) sends->addRow(new QLabel(tr("LTC: add an audio output in Audio")));
+
+        auto *refresh = new QTimer(page);
+        connect(refresh, &QTimer::timeout, page, [this, id, clock, states, ndiState] {
+            clock->setText(m_timecodes.text(id));
+            for (const auto &[label, patch] : states) label->setText(m_timecodes.status(id, patch));
+            ndiState->setText(m_timecodes.ndiStatus(id));
+        });
+        refresh->start(40);
         return page;
     }
 
@@ -751,6 +842,8 @@ private:
         m_dev.setDmxSender(&m_sender);
         m_dev.setDmxStateSource([this](quint64 id) { return m_sender.state(id); });
         m_monitor.setOwnSource([this](const pxs::dmx::Frame &f, const QHostAddress &a, quint16 p) { return m_sender.ownsFrame(f, a, p); });
+        m_monitor.setOwnLabel(tr("Catafot output"));
+        connect(&m_monitor, &pxs::dmx::Monitor::logged, this, [](const QString &line) { logEvent(EventLog::DmxIn, [&] { return line; }); });
         const auto startListening = [this] {
             m_monitor.stop();
             if (!m_listen->isChecked()) { m_error = tr("Not listening"); return; }
@@ -866,7 +959,7 @@ private:
                 QStringList origins;
                 for (const auto *st : i.value()) {
                     if (m_monitor.live(*st)) ++live;
-                    origins << st->ip + (st->own ? tr(" · Catafot output") : QStringLiteral(" · ") + st->frame.name);
+                    origins << st->ip + QStringLiteral(" · ") + st->frame.name;
                 }
                 const auto &f = i.value().first()->frame;
                 auto *item = new QListWidgetItem(QStringLiteral("%1 · U%2  %3  %4 source(s), %5 live · %6")
@@ -907,9 +1000,11 @@ private:
     }
 
     dev::Devices &m_dev;
+    Timecodes m_timecodes;
+    Timeline *m_timeline = nullptr;
     pxs::dmx::Sender &m_sender;
     pxs::dmx::Monitor m_monitor;
-    pxs::midi::Inputs m_midiIn;
+    MidiMonitor m_midiIn;
     QListWidget *m_rail = nullptr;
     QStackedWidget *m_stack = nullptr;
     std::map<Kind, Page> m_pages;
