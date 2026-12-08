@@ -35,6 +35,7 @@ public:
         bool started = false, ended = false;
     };
     std::function<void()> changed; // what is to be saved
+    std::function<bool(pxs::devices::Kind)> muted; // a protocol that is muted is not sent to
 
     explicit Timeline(pxs::devices::Devices &devices) : m_dev(devices)
     {
@@ -185,6 +186,7 @@ private:
         const auto problem = [this](const QString &why) { m_problem->setText(why); };
         const auto *p = m_dev.endpoint(e.port);
         if (!p) return problem(tr("%1: no port chosen").arg(message));
+        if (muted && muted(p->kind)) return problem(tr("%1 is muted").arg(p->kind == pxs::devices::Kind::Osc ? QStringLiteral("OSC") : QStringLiteral("MIDI")));
         QString error;
         if (message.trimmed().startsWith(QLatin1Char('/'))) {
             if (p->kind != pxs::devices::Kind::Osc) return problem(tr("%1: choose an OSC port").arg(message));

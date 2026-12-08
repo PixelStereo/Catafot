@@ -182,8 +182,11 @@ public:
     }
     // Made here, a timecode is there as soon as it exists; read, it is there once its input is open (the registry knows no timecode that is not
     // patched on a port that is open, and a generator is patched on none)
+    // Muted: nothing is read, nothing is sent (the clocks and their settings stay); back, everything is opened again
+    void setMuted(bool muted) { if (m_muted != muted) { m_muted = muted; sync(); } }
     bool online(quint64 id) const
     {
+        if (m_muted) return false;
         const auto i = m_timecodes.find(id);
         return i != m_timecodes.end() && (i->second.inputKey.isEmpty() || i->second.midi || i->second.audio);
     }
@@ -232,6 +235,11 @@ public:
     void sync()
     {
         using namespace pxs::devices;
+        if (m_muted) {
+            m_router.configure({}, {}, {});
+            for (auto &[id, t] : m_timecodes) { closeInput(t); t.ndi.reset(); }
+            return;
+        }
         std::set<quint64> present;
         std::vector<TimecodeRouter::Stream> streams;
         std::map<quint64, MidiOutput> midi;
@@ -369,4 +377,5 @@ private:
     std::map<quint64, Settings> m_settings;
     std::map<quint64, Timecode_> m_timecodes;
     TimecodeRouter m_router;
+    bool m_muted = false;
 };
