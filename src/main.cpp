@@ -40,7 +40,7 @@ int main(int argc, char **argv)
         manager.setOutputs(outputs);
         manager.timecodes().fromJson(o.value("timecodes").toObject());
         devices.fromJson(o.value("registry").toObject());
-        manager.timeline().fromJson(o.value("timeline").toObject());
+        manager.loadTimeline(o.value("timeline").toObject());
     }
     devices.setApplicationMidi(QStringLiteral("Synop")); // its own ports for others to see: "Synop Midi In" / "Out"
     QTimer save;

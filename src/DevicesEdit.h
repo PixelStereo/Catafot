@@ -23,3 +23,16 @@ private:
     std::function<void()> m_done;
     bool m_first = true;
 };
+
+// A step that is not in the registry (the DMX outputs, the timeline): what it was and what it became, as two functions
+class StepEdit : public QUndoCommand
+{
+public:
+    StepEdit(const QString &text, std::function<void()> undo, std::function<void()> redo)
+        : QUndoCommand(text), m_undo(std::move(undo)), m_redo(std::move(redo)) {}
+    void undo() override { m_undo(); }
+    void redo() override { if (m_first) { m_first = false; return; } m_redo(); } // pushed once it is done
+private:
+    std::function<void()> m_undo, m_redo;
+    bool m_first = true;
+};

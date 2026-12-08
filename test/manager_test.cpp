@@ -177,6 +177,42 @@ int main(int argc, char **argv)
             CHECK(taps() == 0);
         }
     }
+    // The DMX outputs and the timeline are steps too; what is loaded is not
+    {
+        undo.clear();
+        manager.setOutputs({});
+        manager.loadTimeline(QJsonObject());
+        CHECK(!undo.canUndo());
+        const auto clickShown = [&](const QString &text) {
+            QPushButton *found = nullptr;
+            for (auto *b : manager.findChildren<QPushButton *>()) if (b->text() == text && b->isVisible()) found = b;
+            CHECK(found);
+            if (found) found->click();
+        };
+        rail->setCurrentRow(3);
+        QCoreApplication::processEvents();
+        clickShown(QStringLiteral("+ Output"));
+        CHECK(manager.outputs().size() == 1);
+        CHECK(undo.canUndo());
+        undo.undo();
+        CHECK(manager.outputs().size() == 0);
+        undo.redo();
+        CHECK(manager.outputs().size() == 1);
+        const int steps = undo.count();
+        manager.setOutputs({}); // loaded from the file: not a step
+        CHECK(manager.outputs().size() == 0 && undo.count() == steps);
+
+        rail->setCurrentRow(6);
+        QCoreApplication::processEvents();
+        const auto events = [&] { return manager.timeline().toJson().value("events").toArray().size(); };
+        CHECK(events() == 0);
+        clickShown(QStringLiteral("Add"));
+        CHECK(events() == 1);
+        undo.undo();
+        CHECK(events() == 0);
+        undo.redo();
+        CHECK(events() == 1);
+    }
     std::printf(failures ? "%d failure(s)\n" : "manager: ok\n", failures);
     return failures ? 1 : 0;
 }

@@ -81,7 +81,14 @@ public:
         }
         m_rail->addItem(QStringLiteral("Timeline"));
         m_timeline = new Timeline(m_dev);
-        m_timeline->changed = [this] { if (changed) changed(); };
+        m_timelineKnown = m_timeline->toJson();
+        m_timeline->changed = [this] {
+            const QJsonObject after = m_timeline->toJson();
+            if (!m_restoring && after != m_timelineKnown)
+                m_undo.push(new StepEdit(tr("Edit Timeline"), [this, before = m_timelineKnown] { restoreTimeline(before); }, [this, after] { restoreTimeline(after); }));
+            m_timelineKnown = after;
+            if (changed) changed();
+        };
         m_stack->addWidget(m_timeline);
         m_rail->addItem(QStringLiteral("Log"));
         m_stack->addWidget(new LogPanel);
@@ -96,6 +103,7 @@ public:
     QList<pxs::dmx::Output> outputs() const { return m_outputs; }
     Timecodes &timecodes() { return m_timecodes; }
     Timeline &timeline() { return *m_timeline; }
+    void loadTimeline(const QJsonObject &saved) { m_timeline->fromJson(saved); m_timelineKnown = m_timeline->toJson(); } // what was kept: not a step
     QUndoStack &undoStack() { return m_undo; } // one step for each device or port made, edited or removed
     // "DMX 1", "DMX 2"…: what the panel names a new output ("Art-Net 1", "sACN 2") says a protocol that the output can change
     static bool numbered(QList<pxs::dmx::Output> &list)
@@ -274,6 +282,21 @@ private:
     void editEndpoint(quint64 id, const std::function<void(pxs::core::device::Endpoint &)> &change)
     {
         if (const auto *e = m_dev.endpoint(id)) { auto copy = *e; change(copy); edit(tr("Edit Port"), [&] { m_dev.setEndpoint(copy); }); }
+    }
+    void restoreOutputs(const QList<pxs::dmx::Output> &outputs)
+    {
+        m_restoring = true;
+        setOutputs(outputs);
+        m_restoring = false;
+        if (changed) changed();
+    }
+    void restoreTimeline(const QJsonObject &saved)
+    {
+        m_restoring = true;
+        m_timeline->fromJson(saved);
+        m_restoring = false;
+        m_timelineKnown = m_timeline->toJson();
+        if (changed) changed();
     }
     // One undo step: what `change` did to the devices and the ports, named `what`
     void edit(const QString &what, const std::function<void()> &change)
@@ -777,8 +800,12 @@ private:
         });
         startListening();
         connect(m_panel, &pxs::dmx::OutputsPanel::outputsChanged, this, [this](const QList<pxs::dmx::Output> &list) {
+            if (m_restoring) return; // an undo puts them back itself
+            const QList<pxs::dmx::Output> before = m_outputs;
             m_outputs = list;
             const bool renamed = numbered(m_outputs);
+            if (before != m_outputs)
+                m_undo.push(new StepEdit(tr("Edit DMX Outputs"), [this, before] { restoreOutputs(before); }, [this, after = m_outputs] { restoreOutputs(after); }));
             m_dev.setDmxOutputs({m_outputs.begin(), m_outputs.end()});
             submit();
             if (renamed) QTimer::singleShot(0, this, [this] { m_panel->setOutputs(m_outputs); });
@@ -893,7 +920,8 @@ private:
 
     dev::Devices &m_dev;
     QUndoStack m_undo;
-    bool m_editing = false;
+    bool m_editing = false, m_restoring = false;
+    QJsonObject m_timelineKnown;
     Timecodes m_timecodes;
     Timeline *m_timeline = nullptr;
     pxs::dmx::Sender &m_sender;
