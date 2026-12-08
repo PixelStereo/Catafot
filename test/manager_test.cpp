@@ -20,8 +20,8 @@ static QPushButton *button(QWidget *page, const QString &text)
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
-    app.setApplicationName(QStringLiteral("CatafotTest"));
-    pxs::devices::Devices devices(QStringLiteral("CatafotTest"));
+    app.setApplicationName(QStringLiteral("SynopTest"));
+    pxs::devices::Devices devices(QStringLiteral("SynopTest"));
     pxs::dmx::Sender sender;
     Manager manager(devices, sender);
     manager.show();

@@ -1,4 +1,4 @@
-// Catafot: the Device Manager of pxs-qt, as an application. See Manager.h.
+// Synop: the Device Manager of pxs-qt, as an application. See Manager.h.
 #include "Manager.h"
 #include "Project.h"
 
@@ -7,6 +7,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QStandardPaths>
@@ -14,20 +15,22 @@
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
-    app.setApplicationName(QStringLiteral("Catafot"));
-    app.setApplicationDisplayName(QStringLiteral(CATAFOT_NAME));
+    app.setApplicationName(QStringLiteral("Synop"));
+    app.setApplicationDisplayName(QStringLiteral(SYNOP_NAME));
     pxs::apply(app, pxs::graphite());
     ignoreWheelOnFields(&app); // the wheel scrolls, it never changes a value
 
-    pxs::devices::Devices devices(QStringLiteral("Catafot"));
+    pxs::devices::Devices devices(QStringLiteral("Synop"));
     pxs::dmx::Sender sender;
     Manager manager(devices, sender);
-    manager.setWindowTitle(QStringLiteral(CATAFOT_NAME));
+    manager.setWindowTitle(QStringLiteral(SYNOP_NAME));
     manager.resize(1100, 700);
 
     // What was made by hand is kept: the devices and the DMX outputs
     QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation));
-    const QString file = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/catafot.json");
+    const QString file = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/synop.json");
+    // Named Catafot before: its file is taken over the first time
+    project::adopt(QFileInfo(file).dir().absoluteFilePath(QStringLiteral("../Catafot/catafot.json")), file);
     QString problem;
     const QJsonObject o = project::load(file, &problem);
     if (!problem.isEmpty()) qWarning("%s", qPrintable(problem));
@@ -39,7 +42,7 @@ int main(int argc, char **argv)
         devices.fromJson(o.value("registry").toObject());
         manager.timeline().fromJson(o.value("timeline").toObject());
     }
-    devices.setApplicationMidi(QStringLiteral("Catafot")); // its own ports for others to see: "Catafot Midi In" / "Out"
+    devices.setApplicationMidi(QStringLiteral("Synop")); // its own ports for others to see: "Synop Midi In" / "Out"
     QTimer save;
     save.setSingleShot(true);
     save.setInterval(500);
