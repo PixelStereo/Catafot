@@ -25,6 +25,22 @@ public:
             if (auto in = s.first.lock()) in->stop(s.second);
     }
 
+    // Muted: every input is let go, and none is looked for
+    void setActive(bool active)
+    {
+        m_active = active;
+        if (!active) {
+            for (auto &[name, s] : m_hardware) s.first->stop(s.second);
+            m_hardware.clear();
+            for (auto &[name, s] : m_virtual)
+                if (auto in = s.first.lock()) in->stop(s.second);
+            m_virtual.clear();
+            m_tried.clear();
+        } else {
+            scan();
+        }
+    }
+
 private:
     static int listen(pxs::midi::SharedInput &in)
     {
@@ -34,6 +50,7 @@ private:
     }
     void scan()
     {
+        if (!m_active) return;
         for (auto it = m_virtual.begin(); it != m_virtual.end();) it = it->second.first.expired() ? m_virtual.erase(it) : std::next(it);
         for (const auto &in : pxs::midi::openVirtualInputs())
             if (!m_virtual.count(in->name())) m_virtual.emplace(in->name(), std::make_pair(in, listen(*in)));
@@ -49,6 +66,7 @@ private:
             if (!m_hardware.count(name))
                 if (auto in = pxs::midi::openInput(name, nullptr)) m_hardware.emplace(name, std::make_pair(in, listen(*in)));
     }
+    bool m_active = true;
     QTimer m_scan;
     QStringList m_tried;
     std::map<QString, std::pair<std::shared_ptr<pxs::midi::SharedInput>, int>> m_hardware;

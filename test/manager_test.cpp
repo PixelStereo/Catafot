@@ -26,9 +26,9 @@ int main(int argc, char **argv)
     Manager manager(devices, sender);
     manager.show();
 
-    auto *rail = manager.findChild<QListWidget *>();
-    CHECK(rail && rail->item(0)->text() == QStringLiteral("OSC"));
-    rail->setCurrentRow(0); // OSC
+    IconRail *rail = &manager.rail();
+    CHECK(rail->count() == 8);
+    manager.showPage(0); // OSC
     QPushButton *add = button(&manager, QStringLiteral("+"));
     QPushButton *remove = button(&manager, QStringLiteral("−"));
     CHECK(add && remove);
@@ -59,7 +59,7 @@ int main(int argc, char **argv)
 
     // Removing is one step as well, and comes back
     const auto shownList = [&] {
-        for (auto *l : manager.findChildren<QListWidget *>()) if (l != rail && l->isVisible()) return l;
+        for (auto *l : manager.findChildren<QListWidget *>()) if (l->isVisible()) return l;
         return static_cast<QListWidget *>(nullptr);
     };
     QListWidget *list = shownList();
@@ -93,7 +93,7 @@ int main(int argc, char **argv)
     // Each kind makes what it should
     const struct { int row; pxs::devices::Kind kind; } kinds[] = {{2, pxs::devices::Kind::Midi}, {4, pxs::devices::Kind::Timecode}};
     for (const auto &k : kinds) {
-        rail->setCurrentRow(k.row);
+        manager.showPage(k.row);
         QPushButton *plus = nullptr;
         for (auto *b : manager.findChildren<QPushButton *>()) if (b->text() == QStringLiteral("+") && b->isVisible()) plus = b;
         CHECK(plus);
@@ -104,7 +104,7 @@ int main(int argc, char **argv)
         CHECK(count(k.kind) == 0);
     }
     // The settings of a timecode made here are a step too, and the clock keeps running through an undo
-    rail->setCurrentRow(4);
+    manager.showPage(4);
     QPushButton *plusTc = nullptr; // found first: a click makes the page again, and the buttons found with it are gone
     for (auto *b : manager.findChildren<QPushButton *>()) if (b->text() == QStringLiteral("+") && b->isVisible()) plusTc = b;
     CHECK(plusTc);
@@ -128,18 +128,21 @@ int main(int argc, char **argv)
     }
     // A timecode made here is there: its dot is full, as for any device that is up
     {
-        rail->setCurrentRow(4);
+        manager.showPage(4);
         QCoreApplication::processEvents();
         QListWidget *tcList = nullptr;
-        for (auto *l : manager.findChildren<QListWidget *>()) if (l != rail && l->isVisible()) tcList = l;
+        for (auto *l : manager.findChildren<QListWidget *>()) if (l->isVisible()) tcList = l;
         CHECK(tcList && tcList->count() == 1);
-        if (tcList && tcList->count() == 1) CHECK(tcList->item(0)->text().startsWith(QStringLiteral("● ")));
+        if (tcList && tcList->count() == 1) {
+            CHECK(tcList->item(0)->data(rows::Online).toBool());
+            CHECK(tcList->item(0)->data(rows::Subtitle).toString().contains(QStringLiteral("generator"))); // says where it comes from
+        }
     }
 
     // The audio page says what each device of the machine is, and listens only to what has an input
     {
         devices.setAudioLister([](bool inputs) { return inputs ? QStringList{QStringLiteral("Mic"), QStringLiteral("Both")} : QStringList{QStringLiteral("Both"), QStringLiteral("Spk")}; });
-        rail->setCurrentRow(5);
+        manager.showPage(5);
         QPushButton *plusAudio = nullptr;
         for (auto *b : manager.findChildren<QPushButton *>()) if (b->text() == QStringLiteral("+") && b->isVisible()) plusAudio = b;
         CHECK(plusAudio);
@@ -174,6 +177,67 @@ int main(int argc, char **argv)
             CHECK(taps() == 0);
         }
     }
+    // The DMX outputs and the timeline are steps too; what is loaded is not
+    {
+        undo.clear();
+        manager.setOutputs({});
+        manager.loadTimeline(QJsonObject());
+        CHECK(!undo.canUndo());
+        const auto clickShown = [&](const QString &text) {
+            QPushButton *found = nullptr;
+            for (auto *b : manager.findChildren<QPushButton *>()) if (b->text() == text && b->isVisible()) found = b;
+            CHECK(found);
+            if (found) found->click();
+        };
+        manager.showPage(3);
+        QCoreApplication::processEvents();
+        clickShown(QStringLiteral("+ Output"));
+        CHECK(manager.outputs().size() == 1);
+        CHECK(undo.canUndo());
+        undo.undo();
+        CHECK(manager.outputs().size() == 0);
+        undo.redo();
+        CHECK(manager.outputs().size() == 1);
+        const int steps = undo.count();
+        manager.setOutputs({}); // loaded from the file: not a step
+        CHECK(manager.outputs().size() == 0 && undo.count() == steps);
+
+        manager.showPage(6);
+        QCoreApplication::processEvents();
+        const auto events = [&] { return manager.timeline().toJson().value("events").toArray().size(); };
+        CHECK(events() == 0);
+        clickShown(QStringLiteral("Add"));
+        CHECK(events() == 1);
+        undo.undo();
+        CHECK(events() == 0);
+        undo.redo();
+        CHECK(events() == 1);
+    }
+    // Alt-click on the rail mutes a protocol, and again unmutes it; what was made is kept
+    {
+        using pxs::devices::Kind;
+        manager.showPage(0);
+        const int before = count(Kind::Osc);
+        const QPoint at(rail->width() / 2, 8 + 31); // the first entry (OSC)
+        QMouseEvent press(QEvent::MouseButtonPress, QPointF(at), rail->mapToGlobal(QPointF(at)), Qt::LeftButton, Qt::LeftButton, Qt::AltModifier);
+        QApplication::sendEvent(rail, &press);
+        CHECK(manager.muted(Kind::Osc));
+        CHECK(rail->off(0));
+        CHECK(!manager.muted(Kind::Midi));
+        CHECK(count(Kind::Osc) == before);
+        QApplication::sendEvent(rail, &press);
+        CHECK(!manager.muted(Kind::Osc));
+        CHECK(!rail->off(0));
+        manager.setMuted(Kind::Midi, true);
+        manager.setMuted(Kind::Dmx, true);
+        manager.setMuted(Kind::Timecode, true);
+        CHECK(manager.muted(Kind::Dmx) && rail->off(3));
+        manager.setMuted(Kind::Midi, false);
+        manager.setMuted(Kind::Dmx, false);
+        manager.setMuted(Kind::Timecode, false);
+        CHECK(!manager.muted(Kind::Dmx));
+    }
+
     std::printf(failures ? "%d failure(s)\n" : "manager: ok\n", failures);
     return failures ? 1 : 0;
 }

@@ -49,11 +49,17 @@
 #include <QVBoxLayout>
 #include <cmath>
 #include <map>
+#include <set>
+#include <QMenu>
+#include <QAction>
 
 #include "Aliases.h"
 #include "DevicesEdit.h"
+#include "IconRail.h"
 #include "MidiMonitor.h"
 #include "QueryView.h"
+#include "RailIcons.h"
+#include "RowList.h"
 
 
 class Manager : public QWidget
@@ -67,34 +73,66 @@ public:
         auto *layout = new QHBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(0);
-        m_rail = new QListWidget;
-        m_rail->setFixedWidth(130);
+        m_rail = new IconRail;
         m_stack = new QStackedWidget;
         layout->addWidget(m_rail);
         layout->addWidget(m_stack, 1);
-        const struct { Kind kind; const char *name; } kinds[] = {{Kind::Osc, "OSC"}, {Kind::OscQuery, "OSCQuery"}, {Kind::Midi, "MIDI"}, {Kind::Dmx, "DMX"}, {Kind::Timecode, "Timecode"}, {Kind::Audio, "Audio"}};
         qApp->installEventFilter(this);
-        for (const auto &k : kinds) {
-            m_rail->addItem(k.name);
+        std::vector<IconRail::Item> items;
+        for (const auto &k : kRail) {
+            items.push_back({tr(k.name), k.icon, k.switchable, tr(k.tip)});
+            if (!k.switchable) continue; // the timeline and the log are added below
             m_stack->addWidget(k.kind == Kind::Dmx ? dmxPage() : listPage(k.kind));
         }
-        m_rail->addItem(QStringLiteral("Timeline"));
         m_timeline = new Timeline(m_dev);
-        m_timeline->changed = [this] { if (changed) changed(); };
+        m_timelineKnown = m_timeline->toJson();
+        m_timeline->muted = [this](Kind kind) { return muted(kind); };
+        m_timeline->changed = [this] {
+            const QJsonObject after = m_timeline->toJson();
+            if (!m_restoring && after != m_timelineKnown)
+                m_undo.push(new StepEdit(tr("Edit Timeline"), [this, before = m_timelineKnown] { restoreTimeline(before); }, [this, after] { restoreTimeline(after); }));
+            m_timelineKnown = after;
+            updateRail();
+            if (changed) changed();
+        };
         m_stack->addWidget(m_timeline);
-        m_rail->addItem(QStringLiteral("Log"));
         m_stack->addWidget(new LogPanel);
-        connect(m_rail, &QListWidget::currentRowChanged, m_stack, &QStackedWidget::setCurrentIndex);
+        m_rail->setItems(items);
+        m_rail->picked = [this](int row) { m_stack->setCurrentIndex(row); };
+        m_rail->switchRequested = [this](int row) { if (kRail[row].switchable) setMuted(kRail[row].kind, !muted(kRail[row].kind)); };
+        m_rail->menuRequested = [this](int row, const QPoint &at) { railMenu(row, at); };
         new QShortcut(QKeySequence::Undo, this, [this] { m_undo.undo(); });
         new QShortcut(QKeySequence::Redo, this, [this] { m_undo.redo(); });
-        m_rail->setCurrentRow(1);
-        connect(&m_dev, &dev::Devices::changed, this, [this] { for (auto &p : m_pages) refresh(p.first); });
+        m_rail->setCurrent(1);
+        connect(&m_dev, &dev::Devices::changed, this, [this] { for (auto &p : m_pages) refresh(p.first); updateRail(); });
         for (auto &p : m_pages) refresh(p.first);
+        updateRail();
     }
 
     QList<pxs::dmx::Output> outputs() const { return m_outputs; }
     Timecodes &timecodes() { return m_timecodes; }
     Timeline &timeline() { return *m_timeline; }
+    void loadTimeline(const QJsonObject &saved) { m_timeline->fromJson(saved); m_timelineKnown = m_timeline->toJson(); } // what was kept: not a step
+    IconRail &rail() { return *m_rail; }
+    void showPage(int row) { m_rail->setCurrent(row); }
+    bool muted(Kind kind) const { return m_muted.count(kind) > 0; }
+    // A protocol that is muted is not sent and not heard (see mutedText); what is made is kept. It starts as it was left: not muted
+    void setMuted(Kind kind, bool on)
+    {
+        if (muted(kind) == on) return;
+        if (on) m_muted.insert(kind); else m_muted.erase(kind);
+        if (kind == Kind::Midi) m_midiIn.setActive(!on);
+        if (kind == Kind::Timecode) m_timecodes.setMuted(on);
+        if (kind == Kind::Dmx) {
+            if (on) m_monitor.stop(), m_error = tr("Muted");
+            else if (m_restart) m_restart();
+            submit(); // the outputs stop, or follow the grid again
+            if (m_dmxBody) m_dmxBody->setEnabled(!on);
+            if (m_dmxBanner) m_dmxBanner->setVisible(on);
+        }
+        if (m_pages.count(kind)) { refresh(kind); again(kind); }
+        updateRail();
+    }
     QUndoStack &undoStack() { return m_undo; } // one step for each device or port made, edited or removed
     // "DMX 1", "DMX 2"…: what the panel names a new output ("Art-Net 1", "sACN 2") says a protocol that the output can change
     static bool numbered(QList<pxs::dmx::Output> &list)
@@ -115,6 +153,98 @@ public:
     }
 
 private:
+    // The pages of the rail, in order: the first six are protocols (they can be muted), then the timeline and the log
+    struct RailEntry {
+        const char *name;
+        void (*icon)(QPainter &, const QRectF &);
+        const char *tip;
+        bool switchable;
+        Kind kind;
+    };
+    static inline const RailEntry kRail[] = {
+        {QT_TR_NOOP("OSC"), railicons::osc, QT_TR_NOOP("Receivers to send messages to"), true, Kind::Osc},
+        {QT_TR_NOOP("OSCQuery"), railicons::oscquery, QT_TR_NOOP("Servers found on the network, their values and controls"), true, Kind::OscQuery},
+        {QT_TR_NOOP("MIDI"), railicons::midi, QT_TR_NOOP("Ports and controllers, and what comes in"), true, Kind::Midi},
+        {QT_TR_NOOP("DMX"), railicons::dmx, QT_TR_NOOP("Art-Net and sACN outputs, and the network monitor"), true, Kind::Dmx},
+        {QT_TR_NOOP("Timecode"), railicons::timecode, QT_TR_NOOP("Clocks, read from MIDI or audio and sent as MTC, LTC and ATC"), true, Kind::Timecode},
+        {QT_TR_NOOP("Audio"), railicons::audio, QT_TR_NOOP("The audio devices of the machine and their level"), true, Kind::Audio},
+        {QT_TR_NOOP("Timeline"), railicons::timeline, QT_TR_NOOP("MIDI and OSC messages over time"), false, Kind::Osc},
+        {QT_TR_NOOP("Log"), railicons::log, QT_TR_NOOP("Everything that is sent and heard"), false, Kind::Osc},
+    };
+    // What muting a protocol does, said on its page
+    static QString mutedText(Kind kind)
+    {
+        switch (kind) {
+        case Kind::Osc: return tr("Nothing is sent: the messages of the timeline to an OSC port are dropped.");
+        case Kind::OscQuery: return tr("The servers are not read: their trees are not shown, and their values are not followed from this window.");
+        case Kind::Midi: return tr("Nothing is sent and no input is heard: the ports are let go, the timeline does not send to MIDI.");
+        case Kind::Dmx: return tr("No DMX is sent (the outputs stop, as when they are switched off) and the network is not heard.");
+        case Kind::Timecode: return tr("No timecode is read or sent (MTC, LTC and NDI stop). The clocks and their settings are kept.");
+        case Kind::Audio: return tr("The level of the inputs is not listened to.");
+        default: return QString();
+        }
+    }
+    QWidget *mutedPage(Kind kind)
+    {
+        auto *page = new QWidget;
+        auto *v = new QVBoxLayout(page);
+        v->addStretch(1);
+        QString name;
+        for (const auto &k : kRail) if (k.switchable && k.kind == kind) name = tr(k.name);
+        auto *title = new QLabel(tr("%1 is muted").arg(name));
+        QFont f = title->font();
+        f.setPointSize(f.pointSize() + 6);
+        f.setBold(true);
+        title->setFont(f);
+        title->setAlignment(Qt::AlignCenter);
+        auto *text = new QLabel(mutedText(kind));
+        text->setWordWrap(true);
+        text->setAlignment(Qt::AlignCenter);
+        auto *unmute = new QPushButton(tr("Unmute"));
+        connect(unmute, &QPushButton::clicked, this, [this, kind] { setMuted(kind, false); });
+        v->addWidget(title);
+        v->addWidget(text);
+        v->addWidget(unmute, 0, Qt::AlignCenter);
+        v->addStretch(2);
+        return page;
+    }
+    void railMenu(int row, const QPoint &at)
+    {
+        QMenu menu;
+        if (kRail[row].switchable) {
+            const Kind kind = kRail[row].kind;
+            auto *mute = menu.addAction(muted(kind) ? tr("Unmute %1").arg(tr(kRail[row].name)) : tr("Mute %1").arg(tr(kRail[row].name)));
+            connect(mute, &QAction::triggered, this, [this, kind] { setMuted(kind, !muted(kind)); });
+        }
+        if (!m_muted.empty()) {
+            auto *all = menu.addAction(tr("Unmute everything"));
+            connect(all, &QAction::triggered, this, [this] { const auto was = m_muted; for (const Kind kind : was) setMuted(kind, false); });
+        }
+        if (!menu.isEmpty()) menu.exec(at);
+    }
+    // The count and the dot of each entry: what is there, and what is doing something
+    void updateRail()
+    {
+        for (int row = 0; row < int(std::size(kRail)); ++row) {
+            const RailEntry &k = kRail[row];
+            int count = 0;
+            bool active = false;
+            if (!k.switchable) {
+                if (row == 6) count = int(m_timelineKnown.value("events").toArray().size());
+            } else if (k.kind == Kind::Dmx) {
+                count = int(m_outputs.size());
+                for (const auto &o : m_outputs) active = active || o.enabled;
+            } else if (k.kind == Kind::Audio) {
+                for (const auto *e : m_dev.endpoints()) if (e->kind == Kind::Audio) { ++count; active = active || m_dev.endpointOnline(e->id); }
+            } else {
+                for (const auto *d : m_dev.all())
+                    if (d->kind == k.kind) { ++count; active = active || (k.kind == Kind::Timecode ? m_timecodes.online(d->id) : m_dev.online(d->id)); }
+            }
+            m_rail->setBadge(row, count);
+            m_rail->setActive(row, active);
+            m_rail->setOff(row, k.switchable && muted(k.kind));
+        }
+    }
     struct Page {
         QListWidget *list = nullptr;
         QVBoxLayout *inspector = nullptr;
@@ -139,7 +269,7 @@ private:
         auto *left = new QWidget;
         auto *lv = new QVBoxLayout(left);
         lv->setContentsMargins(0, 0, 0, 0);
-        p.list = new QListWidget;
+        p.list = new rows::List(hint(kind));
         auto *add = new QPushButton(QStringLiteral("+"));
         p.remove = new QPushButton(QStringLiteral("−"));
         auto *buttons = new QHBoxLayout;
@@ -158,12 +288,46 @@ private:
         connect(p.remove, &QPushButton::clicked, this, [this, kind] { destroy(kind, current(kind)); });
         return page;
     }
-    quint64 current(Kind kind) { auto *i = m_pages[kind].list->currentItem(); return i ? i->data(Qt::UserRole).toULongLong() : 0; }
+    quint64 current(Kind kind) { auto *i = m_pages[kind].list->currentItem(); return i ? i->data(rows::Id).toULongLong() : 0; }
+    // What an empty list says
+    QString hint(Kind kind) const
+    {
+        switch (kind) {
+        case Kind::Osc: return tr("No OSC device yet.\nPress + to make a receiver to send messages to.");
+        case Kind::OscQuery: return tr("No OSCQuery server found.\nThe ones of the network appear here as they announce themselves; + adds one by host:port.");
+        case Kind::Midi: return tr("No MIDI device yet.\nPress + to make one on a port of this machine, or on the virtual port of %1.").arg(QApplication::applicationName());
+        case Kind::Timecode: return tr("No timecode yet.\nPress + to make a clock, or to read one from MIDI (MTC) or audio (LTC).");
+        case Kind::Audio: return tr("No audio device yet.\nPress + to choose one of this machine: its level shows, and a timecode can be sent on it.");
+        default: return QString();
+        }
+    }
+    // Where a row is: the address of an OSC device, the port of a MIDI one, what a timecode reads or makes, the audio device
+    QString subtitle(Kind kind, quint64 id) const
+    {
+        const auto *e = m_dev.endpoint(kind == Kind::Audio ? id : endpointOf(id));
+        switch (kind) {
+        case Kind::Osc:
+        case Kind::OscQuery: return e ? QStringLiteral("%1:%2").arg(q(e->host)).arg(e->port) : QString();
+        case Kind::Midi:
+            if (!e) return QString();
+            return e->isVirtual() ? tr("Virtual port") : e->midiPort.empty() ? tr("First port of the machine") : q(e->midiPort);
+        case Kind::Audio: return !e || e->audioDevice.empty() || e->audioDevice == "@default" ? tr("System default") : q(e->audioDevice);
+        case Kind::Timecode: {
+            const auto *d = m_dev.find(id);
+            if (d)
+                for (const auto &p : d->patches)
+                    if (p.direction == Direction::In)
+                        if (const auto *in = m_dev.endpoint(p.endpoint)) return tr("%1 · %2").arg(in->kind == Kind::Midi ? tr("MTC") : tr("LTC"), q(in->name));
+            return tr("%1 · generator").arg(Timecode::rateName(m_timecodes.settings(id).rate));
+        }
+        default: return QString();
+        }
+    }
     void select(Kind kind, quint64 id)
     {
         auto *list = m_pages[kind].list;
         for (int i = 0; i < list->count(); ++i)
-            if (list->item(i)->data(Qt::UserRole).toULongLong() == id) list->setCurrentRow(i);
+            if (list->item(i)->data(rows::Id).toULongLong() == id) list->setCurrentRow(i);
     }
     void refresh(Kind kind)
     {
@@ -173,8 +337,10 @@ private:
         const QSignalBlocker block(p.list);
         p.list->clear();
         const auto add = [&](quint64 id, const QString &name, bool online) {
-            auto *item = new QListWidgetItem((online ? QStringLiteral("● ") : QStringLiteral("○ ")) + name, p.list);
-            item->setData(Qt::UserRole, qulonglong(id));
+            auto *item = new QListWidgetItem(name, p.list);
+            item->setData(rows::Id, qulonglong(id));
+            item->setData(rows::Online, online);
+            item->setData(rows::Subtitle, subtitle(kind, id));
             if (id == now) p.list->setCurrentItem(item);
         };
         if (kind == Kind::Audio) {
@@ -238,6 +404,21 @@ private:
     {
         if (const auto *e = m_dev.endpoint(id)) { auto copy = *e; change(copy); edit(tr("Edit Port"), [&] { m_dev.setEndpoint(copy); }); }
     }
+    void restoreOutputs(const QList<pxs::dmx::Output> &outputs)
+    {
+        m_restoring = true;
+        setOutputs(outputs);
+        m_restoring = false;
+        if (changed) changed();
+    }
+    void restoreTimeline(const QJsonObject &saved)
+    {
+        m_restoring = true;
+        m_timeline->fromJson(saved);
+        m_restoring = false;
+        m_timelineKnown = m_timeline->toJson();
+        if (changed) changed();
+    }
     // One undo step: what `change` did to the devices and the ports, named `what`
     void edit(const QString &what, const std::function<void()> &change)
     {
@@ -262,6 +443,7 @@ private:
         delete p.current;
         p.remove->setEnabled(current(kind) != 0);
         const quint64 id = current(kind);
+        if (muted(kind)) { p.current = mutedPage(kind); p.inspector->addWidget(p.current); return; }
         if (!id) return;
         QWidget *w = kind == Kind::Osc ? oscPage(id) : kind == Kind::OscQuery ? queryPage(id) : kind == Kind::Midi ? midiPage(id)
                    : kind == Kind::Timecode ? timecodePage(id) : audioPage(id);
@@ -740,8 +922,12 @@ private:
         });
         startListening();
         connect(m_panel, &pxs::dmx::OutputsPanel::outputsChanged, this, [this](const QList<pxs::dmx::Output> &list) {
+            if (m_restoring) return; // an undo puts them back itself
+            const QList<pxs::dmx::Output> before = m_outputs;
             m_outputs = list;
             const bool renamed = numbered(m_outputs);
+            if (before != m_outputs)
+                m_undo.push(new StepEdit(tr("Edit DMX Outputs"), [this, before] { restoreOutputs(before); }, [this, after = m_outputs] { restoreOutputs(after); }));
             m_dev.setDmxOutputs({m_outputs.begin(), m_outputs.end()});
             submit();
             if (renamed) QTimer::singleShot(0, this, [this] { m_panel->setOutputs(m_outputs); });
@@ -765,11 +951,27 @@ private:
         auto *refresh = new QTimer(this);
         connect(refresh, &QTimer::timeout, this, [this] { showDmx(); });
         refresh->start(100);
-        return page;
+        // Muted: a line says so over the page, which is let alone
+        auto *container = new QWidget;
+        auto *cv = new QVBoxLayout(container);
+        cv->setContentsMargins(0, 0, 0, 0);
+        cv->setSpacing(0);
+        m_dmxBanner = new QWidget;
+        auto *mbar = new QHBoxLayout(m_dmxBanner);
+        mbar->addWidget(new QLabel(tr("DMX is muted: %1").arg(mutedText(Kind::Dmx))), 1);
+        auto *unmute = new QPushButton(tr("Unmute"));
+        connect(unmute, &QPushButton::clicked, this, [this] { setMuted(Kind::Dmx, false); });
+        mbar->addWidget(unmute);
+        m_dmxBanner->setVisible(false);
+        m_dmxBody = page;
+        cv->addWidget(m_dmxBanner);
+        cv->addWidget(page, 1);
+        return container;
     }
     // The universes of the grid onto the outputs: the levels, and the channels that are ours (an sACN source's per-channel priority)
     void submit()
     {
+        if (muted(Kind::Dmx)) return m_sender.follow({}); // no output at all: they are let go
         pxs::dmx::AppUniverses frame, owned;
         for (const auto &[u, over] : m_over) {
             if (over.count(true) == 0) continue;
@@ -856,13 +1058,16 @@ private:
 
     dev::Devices &m_dev;
     QUndoStack m_undo;
-    bool m_editing = false;
+    bool m_editing = false, m_restoring = false;
+    QJsonObject m_timelineKnown;
     Timecodes m_timecodes;
     Timeline *m_timeline = nullptr;
     pxs::dmx::Sender &m_sender;
     pxs::dmx::Monitor m_monitor;
     MidiMonitor m_midiIn;
-    QListWidget *m_rail = nullptr;
+    IconRail *m_rail = nullptr;
+    std::set<Kind> m_muted;
+    QWidget *m_dmxBody = nullptr, *m_dmxBanner = nullptr;
     QStackedWidget *m_stack = nullptr;
     std::map<Kind, Page> m_pages;
     QList<pxs::dmx::Output> m_outputs;

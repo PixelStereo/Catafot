@@ -16,7 +16,7 @@ A rail of kinds, each with a list on the left and the page of the selected row o
 - **Audio:** a device of the machine and the level of its input.
 - **Timeline:** MIDI messages of every kind (on one or several channels) and OSC messages with every argument type, at a time or over a length with a value going from one number to another, to the ports of the manager.
 
-What is made by hand is kept between launches, and each device or port made, edited or removed, and the settings of a timecode, is one step to undo (Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z).
+What is made by hand is kept between launches, and each device or port made, edited or removed, the settings of a timecode, the DMX outputs and the timeline, is one step to undo (Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z).
 
 ```sh
 git clone --recurse-submodules https://github.com/PixelStereo/Synop.git
