@@ -1,4 +1,4 @@
-// The Device Manager of Lookoutix: a rail of kinds (OSC, OSCQuery, MIDI, DMX, Timecode, Audio). Devices and ports are one thing here: a row is a
+// The Device Manager of Catafot: a rail of kinds (OSC, OSCQuery, MIDI, DMX, Timecode, Audio). Devices and ports are one thing here: a row is a
 // device with the endpoint it is patched on, made and removed together. The page of a row shows what pxs-qt gives for its kind: an OSC receiver
 // to write to, the tree of an OSCQuery server with its controls, a MIDI port and what comes in, the DMX outputs with the 512-channel grid to send
 // and monitor, a timecode read from MIDI (MTC) or audio (LTC), an audio device and its level.
@@ -16,6 +16,7 @@
 #include <pxs/OutputsPanel.h>
 #include <pxs/Timecode.h>
 
+#include <QApplication>
 #include <QAudioDevice>
 #include <QAudioSource>
 #include <QCheckBox>
@@ -541,7 +542,7 @@ private:
         for (const QString &n : pxs::midi::outputNames())
             if (!names.contains(n)) names << n;
         port->addItem(tr("First port of the machine"), QString());
-        port->addItem(tr("Virtual port of Lookoutix"), QString::fromLatin1(pxs::core::device::kVirtualMidiPort));
+        port->addItem(tr("Virtual port of Catafot"), QString::fromLatin1(pxs::core::device::kVirtualMidiPort));
         for (const QString &n : names) port->addItem(n, n);
         port->setCurrentIndex(std::max(0, port->findData(e ? q(e->midiPort) : QString())));
         form->addRow(tr("Port"), port);
@@ -699,7 +700,7 @@ private:
     {
         auto *page = new QSplitter(Qt::Vertical);
         m_panel = new pxs::dmx::OutputsPanel;
-        m_panel->setDefaultSourceName(QStringLiteral("Lookoutix"));
+        m_panel->setDefaultSourceName(QStringLiteral("Catafot"));
         m_panel->setStateSource([this](quint64 id) { return m_sender.state(id); });
         auto *scroll = new QScrollArea;
         scroll->setWidgetResizable(true);
@@ -865,7 +866,7 @@ private:
                 QStringList origins;
                 for (const auto *st : i.value()) {
                     if (m_monitor.live(*st)) ++live;
-                    origins << st->ip + (st->own ? tr(" · Lookoutix output") : QStringLiteral(" · ") + st->frame.name);
+                    origins << st->ip + (st->own ? tr(" · Catafot output") : QStringLiteral(" · ") + st->frame.name);
                 }
                 const auto &f = i.value().first()->frame;
                 auto *item = new QListWidgetItem(QStringLiteral("%1 · U%2  %3  %4 source(s), %5 live · %6")

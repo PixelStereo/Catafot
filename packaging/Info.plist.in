@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
+<key>CFBundleIdentifier</key><string>com.pixelstereo.catafot</string>
+<key>CFBundleIconFile</key><string>catafot</string>
+<key>CFBundleName</key><string>Catafot</string>
+<key>CFBundleDisplayName</key><string>@CATAFOT_APP_NAME@</string>
+<key>CFBundleVersion</key><string>@PROJECT_VERSION@</string>
+<key>CFBundleShortVersionString</key><string>@PROJECT_VERSION@</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Catafot reads an audio input to decode LTC timecode and to show its level.</string>
+<key>NSLocalNetworkUsageDescription</key><string>Catafot watches OSC, OSCQuery and DMX on the local network.</string>
+<key>NSBonjourServices</key><array><string>_oscjson._tcp</string><string>_osc._udp</string></array>
+</dict></plist>
