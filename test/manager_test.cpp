@@ -177,6 +177,53 @@ int main(int argc, char **argv)
             CHECK(taps() == 0);
         }
     }
+    // What is removed leaves its properties with it, on every list, and from the page of a clock that listed its port
+    {
+        using pxs::devices::Kind;
+        const auto settle = [] { QCoreApplication::processEvents(); QCoreApplication::processEvents(); };
+        const auto shownButton = [&](const QString &text) {
+            QPushButton *found = nullptr;
+            for (auto *b : manager.findChildren<QPushButton *>()) if (b->text() == text && b->isVisible()) found = b;
+            return found;
+        };
+        const auto fields = [&] { int n = 0; for (auto *e : manager.findChildren<QLineEdit *>()) n += e->isVisible(); return n; };
+        for (const int row : {0, 2, 4, 5}) { // OSC, MIDI, Timecode, Audio
+            manager.showPage(row);
+            settle();
+            QListWidget *l = shownList();
+            CHECK(l);
+            if (!l) continue;
+            if (!l->count()) { shownButton(QStringLiteral("+"))->click(); settle(); l = shownList(); }
+            while (l->count()) {
+                l->setCurrentRow(0);
+                settle();
+                CHECK(fields() > 0);
+                shownButton(QStringLiteral("−"))->click();
+                settle();
+                if (!l->currentItem()) CHECK(fields() == 0);
+            }
+            CHECK(fields() == 0);
+        }
+        // A clock shown: the MIDI port it could send to goes, and its line goes with it
+        const auto mtc = [&] {
+            for (auto *b : manager.findChildren<QCheckBox *>()) if (b->isVisible() && b->text().startsWith(QStringLiteral("MTC · "))) return true;
+            return false;
+        };
+        manager.showPage(2);
+        shownButton(QStringLiteral("+"))->click();
+        settle();
+        manager.showPage(4);
+        shownButton(QStringLiteral("+"))->click();
+        settle();
+        CHECK(mtc());
+        manager.showPage(2);
+        shownList()->setCurrentRow(0);
+        shownButton(QStringLiteral("−"))->click();
+        settle();
+        manager.showPage(4);
+        settle();
+        CHECK(!mtc());
+    }
     // The DMX outputs and the timeline are steps too; what is loaded is not
     {
         undo.clear();
