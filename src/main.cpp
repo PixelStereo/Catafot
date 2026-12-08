@@ -41,6 +41,7 @@ int main(int argc, char **argv)
         manager.timecodes().fromJson(o.value("timecodes").toObject());
         devices.fromJson(o.value("registry").toObject());
         manager.loadTimeline(o.value("timeline").toObject());
+        manager.loadOscInput(o.value("osc_input").toObject());
     }
     devices.setApplicationMidi(QStringLiteral("Synop")); // its own ports for others to see: "Synop Midi In" / "Out"
     QTimer save;
@@ -50,7 +51,7 @@ int main(int argc, char **argv)
         QJsonArray outputs;
         for (const auto &o : manager.outputs()) outputs.append(o.toJson());
         QString error;
-        if (!project::save(file, QJsonObject{{"registry", devices.toJson()}, {"dmx_outputs", outputs}, {"timecodes", manager.timecodes().toJson()}, {"timeline", manager.timeline().toJson()}}, &error))
+        if (!project::save(file, QJsonObject{{"registry", devices.toJson()}, {"dmx_outputs", outputs}, {"timecodes", manager.timecodes().toJson()}, {"timeline", manager.timeline().toJson()}, {"osc_input", manager.oscInputJson()}}, &error))
             qWarning("Not saved: %s", qPrintable(error));
     });
     QObject::connect(&devices, &pxs::devices::Devices::changed, &save, QOverload<>::of(&QTimer::start));

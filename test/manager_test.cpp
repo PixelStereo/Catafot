@@ -238,6 +238,32 @@ int main(int argc, char **argv)
         CHECK(tl.animation().tracks[0].param == QLatin1String("dmx/2/5"));
     }
 
+    // OSC that arrives is lines of the Log: its sender, its address, its typed arguments; a packet that is not OSC is one too
+    {
+        OscListener in;
+        CHECK(in.listen(0));
+        CHECK(in.listening() && in.port() != 0);
+        EventLog::instance().clear();
+        QUdpSocket out;
+        QString error;
+        out.writeDatagram(oscPacket(QStringLiteral("/synop/test i:7 f:0.5 s:hi T"), 0, nullptr, &error), QHostAddress::LocalHost, in.port());
+        out.writeDatagram(QByteArray("not osc at all"), QHostAddress::LocalHost, in.port());
+        QElapsedTimer waited;
+        waited.start();
+        while (in.received() < 2 && waited.elapsed() < 2000) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        CHECK(in.received() == 2);
+        bool message = false, bad = false;
+        for (const auto &e : EventLog::instance().entries()) {
+            if (e.channel != EventLog::OscIn) continue;
+            message = message || (e.message.contains(QLatin1String("/synop/test = i:7 f:0.5 s:\"hi\" T")) && e.message.startsWith(QLatin1String("127.0.0.1:")));
+            bad = bad || e.message.contains(QLatin1String("not OSC"));
+        }
+        CHECK(message && bad);
+        in.setActive(false); // muted: the port is let go
+        CHECK(!in.listening());
+        in.stop();
+    }
+
     // Alt-click on the rail mutes a protocol, and again unmutes it; what was made is kept
     {
         using pxs::devices::Kind;

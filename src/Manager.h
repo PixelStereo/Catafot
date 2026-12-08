@@ -20,6 +20,7 @@
 #include <pxs/Timecode.h>
 
 #include "AudioGen.h"
+#include "OscListener.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -120,7 +121,7 @@ public:
             if (changed) changed();
         };
         m_stack->addWidget(m_timeline);
-        m_stack->addWidget(new LogPanel);
+        m_stack->addWidget(logPage());
         m_rail->setItems(items);
         m_rail->picked = [this](int row) { m_stack->setCurrentIndex(row); };
         m_rail->switchRequested = [this](int row) { if (kRail[row].switchable) setMuted(kRail[row].kind, !muted(kRail[row].kind)); };
@@ -136,6 +137,15 @@ public:
     QList<pxs::dmx::Output> outputs() const { return m_outputs; }
     Timecodes &timecodes() { return m_timecodes; }
     Timeline &timeline() { return *m_timeline; }
+    OscListener &oscInput() { return m_oscIn; }
+    QJsonObject oscInputJson() const { return QJsonObject{{"on", m_oscIn.enabled()}, {"port", int(m_oscIn.port())}}; }
+    void loadOscInput(const QJsonObject &o)
+    {
+        const int port = o.value("port").toInt(8000);
+        if (m_oscPort) m_oscPort->setValue(port);
+        if (o.value("on").toBool()) m_oscIn.enable(quint16(port)); else m_oscIn.stop();
+        refreshOscInput();
+    }
     void loadTimeline(const QJsonObject &saved) { m_timeline->fromJson(saved); m_timelineKnown = m_timeline->toJson(); } // what was kept: not a step
     IconRail &rail() { return *m_rail; }
     void showPage(int row) { m_rail->setCurrent(row); }
@@ -146,6 +156,7 @@ public:
         if (muted(kind) == on) return;
         if (on) m_muted.insert(kind); else m_muted.erase(kind);
         if (kind == Kind::Midi) m_midiIn.setActive(!on);
+        if (kind == Kind::Osc) m_oscIn.setActive(!on);
         if (kind == Kind::Timecode) m_timecodes.setMuted(on);
         if (kind == Kind::Dmx) {
             if (on) m_monitor.stop(), m_error = tr("Muted");
@@ -921,6 +932,51 @@ private:
         return m_iface->currentText() != kept;
     }
 
+    // The Log, with what listens for the OSC that arrives over it
+    QWidget *logPage()
+    {
+        auto *page = new QWidget;
+        auto *v = new QVBoxLayout(page);
+        v->setContentsMargins(0, 0, 0, 0);
+        auto *bar = new QHBoxLayout;
+        bar->setContentsMargins(8, 6, 8, 0);
+        m_oscOn = new QCheckBox(tr("Listen to OSC on UDP port"));
+        m_oscOn->setToolTip(tr("Every OSC message that arrives on this port is a line of the Log (OSC IN): its sender, its address and its typed arguments"));
+        m_oscPort = new QSpinBox;
+        m_oscPort->setRange(0, 65535);
+        m_oscPort->setValue(8000);
+        m_oscPort->setToolTip(tr("0: any free port"));
+        m_oscStatus = new QLabel;
+        bar->addWidget(m_oscOn);
+        bar->addWidget(m_oscPort);
+        bar->addWidget(m_oscStatus, 1);
+        v->addLayout(bar);
+        v->addWidget(new LogPanel, 1);
+        const auto apply = [this] {
+            if (m_oscOn->isChecked()) m_oscIn.enable(quint16(m_oscPort->value())); else m_oscIn.stop();
+            refreshOscInput();
+            if (changed) changed();
+        };
+        connect(m_oscOn, &QCheckBox::toggled, this, apply);
+        connect(m_oscPort, &QSpinBox::editingFinished, this, [this, apply] { if (m_oscOn->isChecked()) apply(); });
+        m_oscIn.changed = [this] { refreshOscInput(); };
+        refreshOscInput();
+        return page;
+    }
+    void refreshOscInput()
+    {
+        if (!m_oscOn) return;
+        const QSignalBlocker block(m_oscOn);
+        m_oscOn->setChecked(m_oscIn.enabled());
+        QString text;
+        if (!m_oscIn.enabled()) text = tr("Not listening");
+        else if (muted(Kind::Osc)) text = tr("OSC is muted");
+        else if (!m_oscIn.error().isEmpty()) text = tr("Cannot listen: %1").arg(m_oscIn.error());
+        else text = tr("Listening on port %1 · %2 messages").arg(m_oscIn.port()).arg(m_oscIn.received());
+        m_oscStatus->setText(text);
+        if (m_oscIn.listening() && m_oscPort && m_oscPort->value() == 0) { const QSignalBlocker b(m_oscPort); m_oscPort->setValue(m_oscIn.port()); }
+    }
+
     // ---- DMX: the outputs, and the 512 channels of a universe to monitor and to send
     QWidget *dmxPage()
     {
@@ -1156,6 +1212,10 @@ private:
     bool m_editing = false, m_restoring = false;
     QJsonObject m_timelineKnown;
     bool m_dmxTouched = false;
+    OscListener m_oscIn;
+    QCheckBox *m_oscOn = nullptr;
+    QSpinBox *m_oscPort = nullptr;
+    QLabel *m_oscStatus = nullptr;
     Timecodes m_timecodes;
     Timeline *m_timeline = nullptr;
     pxs::dmx::Sender &m_sender;
