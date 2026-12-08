@@ -238,6 +238,47 @@ int main(int argc, char **argv)
         CHECK(!manager.muted(Kind::Dmx));
     }
 
+    // The test signals: levels, the tone's pitch, the beep's gaps, the channels asked
+    {
+        using namespace audiogen;
+        Source src(48000);
+        src.gain = 1;
+        const auto rms = [&](Signal sig, int n) {
+            src.signal = sig;
+            double sum = 0, top = 0;
+            for (int i = 0; i < n; ++i) { const double x = src.next(); sum += x * x; top = std::max(top, std::fabs(x)); }
+            CHECK(top <= 1.0);
+            return std::sqrt(sum / n);
+        };
+        CHECK(rms(Signal::White, 48000) > 0.4 && rms(Signal::White, 48000) < 0.7); // uniform -1..1: 0.577
+        CHECK(rms(Signal::Pink, 48000) > 0.02);
+        CHECK(std::fabs(rms(Signal::Tone, 48000) - 0.7071) < 0.01);
+        src.signal = Signal::Tone;
+        src.frequency = 1000;
+        int crossings = 0;
+        float last = 0;
+        for (int i = 0; i < 48000; ++i) { const float x = src.next(); if (last <= 0 && x > 0) ++crossings; last = x; }
+        CHECK(crossings >= 999 && crossings <= 1001); // 1000 Hz
+        Source beep(48000);
+        beep.signal = Signal::Beep;
+        beep.gain = 1;
+        double on = 0, off = 0;
+        for (int i = 0; i < 48000; ++i) { const double x = std::fabs(beep.next()); (i < 9600 ? on : off) += x; }
+        CHECK(on > 1000 && off == 0); // 200 ms of sound, then silence
+        Stream st(48000, 2);
+        st.source.signal = Signal::Tone;
+        st.source.gain = 0.5;
+        st.channels = Channels::Left;
+        int16_t buf[2 * 64];
+        st.read(reinterpret_cast<char *>(buf), sizeof buf);
+        bool right = false, left = false;
+        for (int i = 0; i < 64; ++i) { left = left || buf[2 * i] != 0; right = right || buf[2 * i + 1] != 0; }
+        CHECK(left && !right);
+        Player p;
+        p.configure(Signal::Tone, 100000, 10, Channels::Both); // no stream yet: nothing, and no crash
+        CHECK(!p.playing());
+    }
+
     std::printf(failures ? "%d failure(s)\n" : "manager: ok\n", failures);
     return failures ? 1 : 0;
 }
