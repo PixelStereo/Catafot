@@ -16,7 +16,7 @@ A rail of kinds, each with a list on the left and the page of the selected row o
 - **Audio:** a device of the machine and the level of its input.
 - **Timeline:** MIDI messages of every kind (on one or several channels) and OSC messages with every argument type, at a time or over a length with a value going from one number to another, to the ports of the manager.
 
-What is made by hand is kept between launches.
+What is made by hand is kept between launches, and each device or port made, edited or removed is one step to undo (Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z).
 
 ```sh
 git clone --recurse-submodules https://github.com/PixelStereo/Catafot.git
@@ -25,6 +25,14 @@ cd Catafot
 ```
 
 Qt 6.4 or newer with Qt Multimedia, and Qt WebSockets for devices that push their values. Built on `pxs::devices`, `pxs::oscclient`, `pxs::midi`, `pxs::timecode`, `pxs::dmxout`, `pxs::dmxoutview`, `pxs::dmxnet`, `pxs::dmxview`, `pxs::widgets` and `pxs::theme`. AGPL-3.0.
+
+## Test
+
+```sh
+cmake -S . -B build -DCATAFOT_BUILD_TESTS=ON && cmake --build build --target catafot_manager_test && ctest --test-dir build --output-on-failure
+```
+
+The Device Manager is driven offscreen as a person does (the + and −, a rename), then undone and redone.
 
 ## Install
 

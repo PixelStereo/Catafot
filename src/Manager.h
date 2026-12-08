@@ -36,6 +36,9 @@
 #include <QPointer>
 #include <QProgressBar>
 #include <QRegularExpression>
+#include <QShortcut>
+#include <QUndoCommand>
+#include <QUndoStack>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSpinBox>
@@ -54,6 +57,21 @@ using Patch = pxs::core::device::Patch;
 
 inline QString q(const std::string &s) { return QString::fromStdString(s); }
 inline QString json(const QJsonArray &v) { return QString::fromUtf8(QJsonDocument(v).toJson(QJsonDocument::Compact)); }
+// What was made or changed by hand in the devices and the ports, undone as a whole: the registry before and after
+class DevicesEdit : public QUndoCommand
+{
+public:
+    DevicesEdit(dev::Devices &devices, dev::Devices::State before, dev::Devices::State after, const QString &text, std::function<void()> done)
+        : QUndoCommand(text), m_dev(devices), m_before(std::move(before)), m_after(std::move(after)), m_done(std::move(done)) {}
+    void undo() override { m_dev.restore(m_before); m_done(); }
+    void redo() override { if (m_first) { m_first = false; return; } m_dev.restore(m_after); m_done(); } // pushed once it is done
+private:
+    dev::Devices &m_dev;
+    dev::Devices::State m_before, m_after;
+    std::function<void()> m_done;
+    bool m_first = true;
+};
+
 // Every MIDI input of the machine and the application's virtual ones, each message in the Log as it came. Looked for again
 // every few seconds, so that a controller plugged in is heard.
 class MidiMonitor : public QObject
@@ -293,6 +311,8 @@ public:
         m_rail->addItem(QStringLiteral("Log"));
         m_stack->addWidget(new LogPanel);
         connect(m_rail, &QListWidget::currentRowChanged, m_stack, &QStackedWidget::setCurrentIndex);
+        new QShortcut(QKeySequence::Undo, this, [this] { m_undo.undo(); });
+        new QShortcut(QKeySequence::Redo, this, [this] { m_undo.redo(); });
         m_rail->setCurrentRow(1);
         connect(&m_dev, &dev::Devices::changed, this, [this] { for (auto &p : m_pages) refresh(p.first); });
         for (auto &p : m_pages) refresh(p.first);
@@ -301,6 +321,7 @@ public:
     QList<pxs::dmx::Output> outputs() const { return m_outputs; }
     Timecodes &timecodes() { return m_timecodes; }
     Timeline &timeline() { return *m_timeline; }
+    QUndoStack &undoStack() { return m_undo; } // one step for each device or port made, edited or removed
     // "DMX 1", "DMX 2"…: what the panel names a new output ("Art-Net 1", "sACN 2") says a protocol that the output can change
     static bool numbered(QList<pxs::dmx::Output> &list)
     {
@@ -401,8 +422,16 @@ private:
         if (kind == Kind::OscQuery) {
             const QString hp = QInputDialog::getText(this, tr("OSCQuery server"), tr("host:port"));
             const int colon = hp.lastIndexOf(QLatin1Char(':'));
-            return colon > 0 ? m_dev.addOscQuery(hp.left(colon), hp.mid(colon + 1).toUShort()) : 0;
+            quint64 id = 0;
+            if (colon > 0) edit(tr("New OSCQuery Server"), [&] { id = m_dev.addOscQuery(hp.left(colon), hp.mid(colon + 1).toUShort()); });
+            return id;
         }
+        quint64 id = 0;
+        edit(tr("New Device"), [&] { id = make(kind); });
+        return id;
+    }
+    quint64 make(Kind kind)
+    {
         auto endpoint = pxs::core::device::defaultEndpoint(kind);
         if (kind == Kind::Timecode) {
             auto device = pxs::core::device::defaultDevice(kind);
@@ -420,18 +449,31 @@ private:
     void destroy(Kind kind, quint64 id)
     {
         if (!id) return;
-        if (kind == Kind::Audio) return m_dev.removeEndpoint(id);
-        const quint64 eid = endpointOf(id);
-        m_dev.remove(id);
-        if (eid && kind != Kind::Timecode) m_dev.removeEndpoint(eid);
+        edit(tr("Remove Device"), [&] {
+            if (kind == Kind::Audio) return m_dev.removeEndpoint(id);
+            const quint64 eid = endpointOf(id);
+            m_dev.remove(id);
+            if (eid && kind != Kind::Timecode) m_dev.removeEndpoint(eid);
+        });
     }
     void editDevice(quint64 id, const std::function<void(pxs::core::device::Device &)> &change)
     {
-        if (const auto *d = m_dev.find(id)) { auto copy = *d; change(copy); m_dev.set(copy); }
+        if (const auto *d = m_dev.find(id)) { auto copy = *d; change(copy); edit(tr("Edit Device"), [&] { m_dev.set(copy); }); }
     }
     void editEndpoint(quint64 id, const std::function<void(pxs::core::device::Endpoint &)> &change)
     {
-        if (const auto *e = m_dev.endpoint(id)) { auto copy = *e; change(copy); m_dev.setEndpoint(copy); }
+        if (const auto *e = m_dev.endpoint(id)) { auto copy = *e; change(copy); edit(tr("Edit Port"), [&] { m_dev.setEndpoint(copy); }); }
+    }
+    // One undo step: what `change` did to the devices and the ports, named `what`
+    void edit(const QString &what, const std::function<void()> &change)
+    {
+        if (m_editing) return change(); // inside a step already: it is part of it
+        m_editing = true;
+        auto before = m_dev.state();
+        change();
+        m_editing = false;
+        auto after = m_dev.state();
+        if (before != after) m_undo.push(new DevicesEdit(m_dev, std::move(before), std::move(after), what, [this] { for (const auto &p : m_pages) again(p.first); }));
     }
     void again(Kind kind) { QTimer::singleShot(0, this, [this, kind] { inspect(kind); }); } // the page of the row, made again
 
@@ -454,9 +496,11 @@ private:
         auto *name = new QLineEdit(q(kind == Kind::Audio ? m_dev.endpoint(id)->name : m_dev.find(id)->name));
         connect(name, &QLineEdit::editingFinished, this, [this, id, name, kind] {
             const std::string n = name->text().toStdString();
-            if (kind == Kind::Audio) return editEndpoint(id, [&](auto &e) { e.name = n; });
-            editDevice(id, [&](auto &d) { d.name = n; });
-            if (const quint64 eid = endpointOf(id); eid && kind != Kind::Timecode) editEndpoint(eid, [&](auto &e) { e.name = n; });
+            edit(tr("Rename"), [&] { // the device and its port, one step
+                if (kind == Kind::Audio) return editEndpoint(id, [&](auto &e) { e.name = n; });
+                editDevice(id, [&](auto &d) { d.name = n; });
+                if (const quint64 eid = endpointOf(id); eid && kind != Kind::Timecode) editEndpoint(eid, [&](auto &e) { e.name = n; });
+            });
         });
         form->addRow(tr("Name"), name);
         return name;
@@ -1000,6 +1044,8 @@ private:
     }
 
     dev::Devices &m_dev;
+    QUndoStack m_undo;
+    bool m_editing = false;
     Timecodes m_timecodes;
     Timeline *m_timeline = nullptr;
     pxs::dmx::Sender &m_sender;

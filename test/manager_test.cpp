@@ -1,0 +1,108 @@
+// The Device Manager, driven as a person does: the + and − of each list, then undo and redo. Offscreen: QT_QPA_PLATFORM=offscreen.
+#include "Manager.h"
+
+#include <cstdio>
+#include <cstdlib>
+
+static int failures = 0;
+#define CHECK(cond)                                                                                            \
+    do {                                                                                                       \
+        if (!(cond)) { std::fprintf(stderr, "FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); ++failures; }       \
+    } while (0)
+
+static QPushButton *button(QWidget *page, const QString &text)
+{
+    for (auto *b : page->findChildren<QPushButton *>())
+        if (b->text() == text && b->isVisible()) return b;
+    return nullptr;
+}
+
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    app.setApplicationName(QStringLiteral("CatafotTest"));
+    pxs::devices::Devices devices(QStringLiteral("CatafotTest"));
+    pxs::dmx::Sender sender;
+    Manager manager(devices, sender);
+    manager.show();
+
+    auto *rail = manager.findChild<QListWidget *>();
+    CHECK(rail && rail->item(0)->text() == QStringLiteral("OSC"));
+    rail->setCurrentRow(0); // OSC
+    QPushButton *add = button(&manager, QStringLiteral("+"));
+    QPushButton *remove = button(&manager, QStringLiteral("−"));
+    CHECK(add && remove);
+    if (!add || !remove) return 1;
+
+    const auto count = [&](pxs::devices::Kind kind) {
+        int n = 0;
+        for (const auto *d : devices.all()) n += d->kind == kind;
+        return n;
+    };
+    QUndoStack &undo = manager.undoStack();
+    CHECK(count(pxs::devices::Kind::Osc) == 0);
+    CHECK(!undo.canUndo());
+
+    add->click();
+    CHECK(count(pxs::devices::Kind::Osc) == 1);
+    CHECK(undo.count() == 1);
+    // A device and its port are made together: one port too
+    const int ports = int(devices.endpoints().size());
+    CHECK(ports >= 1);
+
+    undo.undo();
+    CHECK(count(pxs::devices::Kind::Osc) == 0);
+    CHECK(int(devices.endpoints().size()) == ports - 1); // the port goes with the device
+    undo.redo();
+    CHECK(count(pxs::devices::Kind::Osc) == 1);
+    CHECK(int(devices.endpoints().size()) == ports);
+
+    // Removing is one step as well, and comes back
+    const auto shownList = [&] {
+        for (auto *l : manager.findChildren<QListWidget *>()) if (l != rail && l->isVisible()) return l;
+        return static_cast<QListWidget *>(nullptr);
+    };
+    QListWidget *list = shownList();
+    CHECK(list);
+    CHECK(list->count() == 1);
+    list->setCurrentRow(0);
+    remove->click();
+    CHECK(count(pxs::devices::Kind::Osc) == 0);
+    CHECK(int(devices.endpoints().size()) == ports - 1);
+    undo.undo();
+    CHECK(count(pxs::devices::Kind::Osc) == 1);
+    CHECK(int(devices.endpoints().size()) == ports);
+
+    // A rename is a step, with its port named alike
+    list->setCurrentRow(0);
+    QCoreApplication::processEvents(); // the page of the row, made again after the undo
+    QCoreApplication::processEvents(); // and shown
+    QLineEdit *name = nullptr;
+    for (auto *e : manager.findChildren<QLineEdit *>()) if (e->isVisible() && e->text() == q(devices.all().front()->name)) name = e;
+    CHECK(name);
+    if (name) {
+        const int steps = undo.index();
+        name->setText(QStringLiteral("Desk"));
+        name->editingFinished();
+        CHECK(undo.index() == steps + 1); // the device and its port: one step
+        CHECK(q(devices.all().front()->name) == QStringLiteral("Desk"));
+        undo.undo();
+        CHECK(q(devices.all().front()->name) != QStringLiteral("Desk"));
+    }
+
+    // Each kind makes what it should
+    const struct { int row; pxs::devices::Kind kind; } kinds[] = {{2, pxs::devices::Kind::Midi}, {4, pxs::devices::Kind::Timecode}};
+    for (const auto &k : kinds) {
+        rail->setCurrentRow(k.row);
+        QPushButton *plus = nullptr;
+        for (auto *b : manager.findChildren<QPushButton *>()) if (b->text() == QStringLiteral("+") && b->isVisible()) plus = b;
+        CHECK(plus);
+        if (!plus) continue;
+        plus->click();
+        CHECK(count(k.kind) == 1);
+        undo.undo();
+        CHECK(count(k.kind) == 0);
+    }
+    std::printf(failures ? "%d failure(s)\n" : "manager: ok\n", failures);
+    return failures ? 1 : 0;
+}
