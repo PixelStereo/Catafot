@@ -204,15 +204,40 @@ int main(int argc, char **argv)
 
         manager.showPage(6);
         QCoreApplication::processEvents();
-        const auto events = [&] { return manager.timeline().toJson().value("events").toArray().size(); };
+        const auto events = [&] { return manager.timeline().toJson().value("timeline").toObject().value("tracks").toArray().size(); };
         CHECK(events() == 0);
-        clickShown(QStringLiteral("Add"));
+        clickShown(QStringLiteral("+ Track"));
         CHECK(events() == 1);
         undo.undo();
         CHECK(events() == 0);
         undo.redo();
         CHECK(events() == 1);
     }
+    // The timeline plays a DMX track: a ramp over 0.2 s ends at 255 on its channel, which is let go when it stops
+    {
+        Timeline tl(devices);
+        std::map<std::pair<int, int>, int> sent;
+        std::vector<std::pair<int, int>> released;
+        tl.dmx = [&](int u, int c, int v) { sent[{u, c}] = v; };
+        tl.dmxRelease = [&](int u, int c) { released.push_back({u, c}); };
+        const QJsonObject track{{"holder", 0}, {"path", QStringLiteral("dmx/2/5")}, {"name", QStringLiteral("ramp")},
+                                {"keys", QJsonArray{QJsonArray{0.0, 0.0}, QJsonArray{0.2, 255.0}}}};
+        tl.fromJson(QJsonObject{{"timeline", QJsonObject{{"id", 1}, {"name", QStringLiteral("t")}, {"duration", 0.2}, {"loop", QStringLiteral("once")}, {"tracks", QJsonArray{track}}}}});
+        CHECK(tl.trackCount() == 1);
+        tl.transport(AnimAction::Play);
+        QElapsedTimer waited;
+        waited.start();
+        while (waited.elapsed() < 600) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        CHECK((sent.count({2, 5}) && sent[{2, 5}] == 255));
+        CHECK((!released.empty() && released.front() == std::make_pair(2, 5)));
+        // Saved and loaded again as it was
+        const QJsonObject saved = tl.toJson();
+        Timeline other(devices);
+        other.fromJson(saved);
+        CHECK(other.toJson() == saved);
+        CHECK(tl.animation().tracks[0].param == QLatin1String("dmx/2/5"));
+    }
+
     // Alt-click on the rail mutes a protocol, and again unmutes it; what was made is kept
     {
         using pxs::devices::Kind;

@@ -90,6 +90,27 @@ public:
         m_timeline = new Timeline(m_dev);
         m_timelineKnown = m_timeline->toJson();
         m_timeline->muted = [this](Kind kind) { return muted(kind); };
+        // The DMX channels of a track are taken as the grid takes them, and all sent once a step
+        m_timeline->dmx = [this](int u, int channel, int value) {
+            auto &lv = m_level[u];
+            auto &over = m_over[u];
+            if (lv.isEmpty()) { lv = QByteArray(512, 0); over = QBitArray(512); }
+            lv[channel - 1] = char(value);
+            over.setBit(channel - 1);
+            m_dmxTouched = true;
+        };
+        m_timeline->dmxRelease = [this](int u, int channel) {
+            if (!m_over.count(u) || m_over[u].size() < channel) return;
+            m_over[u].clearBit(channel - 1);
+            m_level[u][channel - 1] = 0;
+            m_dmxTouched = true;
+        };
+        m_timeline->dmxDone = [this] {
+            if (!m_dmxTouched) return;
+            m_dmxTouched = false;
+            submit();
+            showDmx();
+        };
         m_timeline->changed = [this] {
             const QJsonObject after = m_timeline->toJson();
             if (!m_restoring && after != m_timelineKnown)
@@ -171,7 +192,7 @@ private:
         {QT_TR_NOOP("DMX"), railicons::dmx, QT_TR_NOOP("Art-Net and sACN outputs, and the network monitor"), true, Kind::Dmx},
         {QT_TR_NOOP("Timecode"), railicons::timecode, QT_TR_NOOP("Clocks, read from MIDI or audio and sent as MTC, LTC and ATC"), true, Kind::Timecode},
         {QT_TR_NOOP("Audio"), railicons::audio, QT_TR_NOOP("The audio devices of the machine and their level"), true, Kind::Audio},
-        {QT_TR_NOOP("Timeline"), railicons::timeline, QT_TR_NOOP("MIDI and OSC messages over time"), false, Kind::Osc},
+        {QT_TR_NOOP("Timeline"), railicons::timeline, QT_TR_NOOP("MIDI, OSC and DMX over time: keys or a wave on each track"), false, Kind::Osc},
         {QT_TR_NOOP("Log"), railicons::log, QT_TR_NOOP("Everything that is sent and heard"), false, Kind::Osc},
     };
     // What muting a protocol does, said on its page
@@ -233,7 +254,7 @@ private:
             int count = 0;
             bool active = false;
             if (!k.switchable) {
-                if (row == 6) count = int(m_timelineKnown.value("events").toArray().size());
+                if (row == 6) count = int(m_timelineKnown.value("timeline").toObject().value("tracks").toArray().size());
             } else if (k.kind == Kind::Dmx) {
                 count = int(m_outputs.size());
                 for (const auto &o : m_outputs) active = active || o.enabled;
@@ -1134,6 +1155,7 @@ private:
     QUndoStack m_undo;
     bool m_editing = false, m_restoring = false;
     QJsonObject m_timelineKnown;
+    bool m_dmxTouched = false;
     Timecodes m_timecodes;
     Timeline *m_timeline = nullptr;
     pxs::dmx::Sender &m_sender;
