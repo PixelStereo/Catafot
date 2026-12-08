@@ -29,10 +29,10 @@ Qt 6.4 or newer with Qt Multimedia, and Qt WebSockets for devices that push thei
 ## Test
 
 ```sh
-cmake -S . -B build -DCATAFOT_BUILD_TESTS=ON && cmake --build build --target catafot_manager_test && ctest --test-dir build --output-on-failure
+cmake -S . -B build -DCATAFOT_BUILD_TESTS=ON && cmake --build build && ctest --test-dir build --output-on-failure
 ```
 
-The Device Manager is driven offscreen as a person does (the + and −, a rename), then undone and redone.
+`manager`: the Device Manager driven offscreen as a person does (the + and −, a rename, the timecode, the audio page), then undone and redone. `project`: the file of what is made by hand (atomic write, version, a damaged file put aside). Both run on Linux in the CI.
 
 ## Install
 

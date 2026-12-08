@@ -126,6 +126,54 @@ int main(int argc, char **argv)
         undo.redo();
         CHECK(manager.timecodes().settings(tc).rate == TcRate::Fps2997Df);
     }
+    // A timecode made here is there: its dot is full, as for any device that is up
+    {
+        rail->setCurrentRow(4);
+        QCoreApplication::processEvents();
+        QListWidget *tcList = nullptr;
+        for (auto *l : manager.findChildren<QListWidget *>()) if (l != rail && l->isVisible()) tcList = l;
+        CHECK(tcList && tcList->count() == 1);
+        if (tcList && tcList->count() == 1) CHECK(tcList->item(0)->text().startsWith(QStringLiteral("● ")));
+    }
+
+    // The audio page says what each device of the machine is, and listens only to what has an input
+    {
+        devices.setAudioLister([](bool inputs) { return inputs ? QStringList{QStringLiteral("Mic"), QStringLiteral("Both")} : QStringList{QStringLiteral("Both"), QStringLiteral("Spk")}; });
+        rail->setCurrentRow(5);
+        QPushButton *plusAudio = nullptr;
+        for (auto *b : manager.findChildren<QPushButton *>()) if (b->text() == QStringLiteral("+") && b->isVisible()) plusAudio = b;
+        CHECK(plusAudio);
+        if (plusAudio) plusAudio->click();
+        QCoreApplication::processEvents();
+        QCoreApplication::processEvents();
+        quint64 audioId = 0;
+        for (const auto *e : devices.endpoints()) if (e->kind == pxs::devices::Kind::Audio) audioId = e->id;
+        CHECK(audioId);
+        const auto deviceCombo = [&]() -> QComboBox * {
+            for (auto *c : manager.findChildren<QComboBox *>()) if (c->isVisible() && c->findData(QStringLiteral("@default")) >= 0) return c;
+            return nullptr;
+        };
+        const auto taps = [&] { int n = 0; for (auto *o : manager.findChildren<QObject *>()) n += dynamic_cast<AudioTap *>(o) != nullptr; return n; }; // AudioTap has no Q_OBJECT
+        QComboBox *combo = deviceCombo();
+        CHECK(combo);
+        if (combo) {
+            QStringList labels;
+            for (int i = 0; i < combo->count(); ++i) labels << combo->itemText(i);
+            CHECK(labels.contains(QStringLiteral("Mic (in)")));
+            CHECK(labels.contains(QStringLiteral("Spk (out)")));
+            CHECK(labels.contains(QStringLiteral("Both (in/out)")));
+            CHECK(taps() == 1); // the system's default input
+            // An output only is what the endpoint holds: shown as such, and not listened to
+            combo->setCurrentIndex(combo->findData(QStringLiteral("Spk")));
+            combo->activated(combo->currentIndex());
+            QCoreApplication::processEvents();
+            QCoreApplication::processEvents();
+            CHECK(std::string(devices.endpoint(audioId)->audioDevice) == "Spk");
+            combo = deviceCombo();
+            CHECK(combo && combo->currentText() == QStringLiteral("Spk (out)"));
+            CHECK(taps() == 0);
+        }
+    }
     std::printf(failures ? "%d failure(s)\n" : "manager: ok\n", failures);
     return failures ? 1 : 0;
 }

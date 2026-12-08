@@ -182,7 +182,7 @@ private:
                 if (e->kind == Kind::Audio) add(e->id, q(e->name), m_dev.endpointOnline(e->id));
         } else {
             for (const auto *d : m_dev.all())
-                if (d->kind == kind) add(d->id, q(d->name), m_dev.online(d->id));
+                if (d->kind == kind) add(d->id, q(d->name), kind == Kind::Timecode ? m_timecodes.online(d->id) : m_dev.online(d->id));
         }
         p.remove->setEnabled(current(kind) != 0);
     }
@@ -567,12 +567,18 @@ private:
         auto *v = new QVBoxLayout(page);
         auto *form = new QFormLayout;
         nameField(form, eid, Kind::Audio);
+        // One line for each device of the machine, said to be an input, an output or both: the name is what the endpoint keeps
         auto *device = new QComboBox;
         device->addItem(tr("System default"), QStringLiteral("@default"));
-        for (const QString &n : m_dev.audioDeviceNames(true)) device->addItem(tr("In · %1").arg(n), n);
-        for (const QString &n : m_dev.audioDeviceNames(false)) device->addItem(tr("Out · %1").arg(n), n);
+        const QStringList inputs = m_dev.audioDeviceNames(true), outputs = m_dev.audioDeviceNames(false);
+        QStringList names = inputs;
+        for (const QString &n : outputs) if (!names.contains(n)) names << n;
+        for (const QString &n : names)
+            device->addItem(inputs.contains(n) && outputs.contains(n) ? tr("%1 (in/out)").arg(n) : inputs.contains(n) ? tr("%1 (in)").arg(n) : tr("%1 (out)").arg(n), n);
         const auto *e = m_dev.endpoint(eid);
-        device->setCurrentIndex(std::max(0, device->findData(e ? q(e->audioDevice) : QString())));
+        const QString kept = e ? q(e->audioDevice) : QString();
+        if (!kept.isEmpty() && device->findData(kept) < 0) device->addItem(tr("%1 (not here)").arg(kept), kept); // unplugged: still what the endpoint holds
+        device->setCurrentIndex(std::max(0, device->findData(kept)));
         form->addRow(tr("Device"), device);
         statusLabel(page, form, eid, Kind::Audio);
         connect(device, &QComboBox::activated, this, [this, eid, device] { editEndpoint(eid, [&](auto &e) { e.audioDevice = device->currentData().toString().toStdString(); }); again(Kind::Audio); });
@@ -583,7 +589,9 @@ private:
         v->addWidget(new QLabel(tr("Input level")));
         v->addWidget(level);
         v->addStretch(1);
-        if (e && device->currentData().toString() != QString() && !device->currentText().startsWith(tr("Out"))) {
+        // The level of what comes in: the system's default input, or a device that has inputs (not an output only)
+        const QString chosen = device->currentData().toString();
+        if (e && (chosen == QLatin1String("@default") || inputs.contains(chosen))) {
             auto *tap = new AudioTap(q(e->audioDevice), page);
             tap->setCallback([level](const float *s, size_t n) {
                 double sum = 0;
@@ -608,6 +616,34 @@ private:
         return QWidget::eventFilter(o, e);
     }
 
+    // The interfaces that are up, as the list offers them. True when the one chosen is not the one that was (it went away): listening starts again
+    bool fillInterfaces()
+    {
+        QStringList labels;
+        QList<int> indexes;
+        for (const auto &n : QNetworkInterface::allInterfaces()) {
+            if (!n.flags().testFlag(QNetworkInterface::IsUp)) continue;
+            for (const auto &e : n.addressEntries())
+                if (e.ip().protocol() == QAbstractSocket::IPv4Protocol) {
+                    labels << QStringLiteral("%1 · %2").arg(n.humanReadableName(), e.ip().toString());
+                    indexes << n.index();
+                }
+        }
+        QStringList have;
+        for (int i = 0; i < m_iface->count(); ++i) have << m_iface->itemText(i);
+        if (labels == have) return false;
+        const QString kept = m_iface->currentText();
+        const QSignalBlocker block(m_iface);
+        m_iface->clear();
+        for (int i = 0; i < labels.size(); ++i) m_iface->addItem(labels[i], indexes[i]);
+        int at = labels.indexOf(kept);
+        if (at < 0)
+            for (int i = 0; i < labels.size() && at < 0; ++i)
+                if (!labels[i].contains(QLatin1String("127.0.0.1"))) at = i; // the first that is not the machine itself
+        m_iface->setCurrentIndex(std::max(0, at));
+        return m_iface->currentText() != kept;
+    }
+
     // ---- DMX: the outputs, and the 512 channels of a universe to monitor and to send
     QWidget *dmxPage()
     {
@@ -623,14 +659,7 @@ private:
         // What is heard: the interface, the protocol and the universe, as the network numbers them (Art-Net from 0, sACN from 1)
         auto *bar = new QHBoxLayout;
         m_iface = new QComboBox;
-        for (const auto &n : QNetworkInterface::allInterfaces()) {
-            if (!n.flags().testFlag(QNetworkInterface::IsUp)) continue;
-            for (const auto &e : n.addressEntries())
-                if (e.ip().protocol() == QAbstractSocket::IPv4Protocol)
-                    m_iface->addItem(QStringLiteral("%1 · %2").arg(n.humanReadableName(), e.ip().toString()), n.index());
-        }
-        for (int i = 0; i < m_iface->count(); ++i)
-            if (!m_iface->itemText(i).contains(QLatin1String("127.0.0.1"))) { m_iface->setCurrentIndex(i); break; }
+        fillInterfaces();
         m_proto = new QComboBox;
         m_proto->addItems({QStringLiteral("Art-Net"), QStringLiteral("sACN")});
         m_universe = new QSpinBox;
@@ -681,6 +710,10 @@ private:
             m_universe->setRange(proto ? 1 : 0, proto ? 63999 : 32767);
         };
         const auto join = [this] { QString e; if (m_listen->isChecked() && m_proto->currentIndex() == 1 && !m_monitor.listenTo(m_universe->value(), &e)) m_error = e; };
+        m_restart = startListening;
+        auto *looking = new QTimer(this); // a cable plugged in is offered, one unplugged is let go
+        connect(looking, &QTimer::timeout, this, [this] { if (fillInterfaces()) m_restart(); });
+        looking->start(3000);
         connect(m_iface, &QComboBox::activated, this, startListening);
         connect(m_listen, &QCheckBox::toggled, this, startListening);
         connect(m_proto, &QComboBox::activated, this, [this, setProtocol, join](int proto) { m_autoSelect = false; setProtocol(proto); join(); showDmx(); });
@@ -836,6 +869,7 @@ private:
     pxs::dmx::OutputsPanel *m_panel = nullptr;
     pxs::dmx::ChannelGrid *m_grid = nullptr;
     QSpinBox *m_universe = nullptr;
+    std::function<void()> m_restart;
     QComboBox *m_iface = nullptr, *m_proto = nullptr, *m_mode = nullptr;
     QCheckBox *m_listen = nullptr, *m_activeOnly = nullptr;
     QLabel *m_signal = nullptr, *m_diag = nullptr;
