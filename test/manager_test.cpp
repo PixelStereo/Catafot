@@ -103,6 +103,29 @@ int main(int argc, char **argv)
         undo.undo();
         CHECK(count(k.kind) == 0);
     }
+    // The settings of a timecode made here are a step too, and the clock keeps running through an undo
+    rail->setCurrentRow(4);
+    QPushButton *plusTc = nullptr; // found first: a click makes the page again, and the buttons found with it are gone
+    for (auto *b : manager.findChildren<QPushButton *>()) if (b->text() == QStringLiteral("+") && b->isVisible()) plusTc = b;
+    CHECK(plusTc);
+    if (plusTc) plusTc->click();
+    CHECK(count(pxs::devices::Kind::Timecode) == 1);
+    QCoreApplication::processEvents();
+    QCoreApplication::processEvents();
+    const quint64 tc = devices.all().front()->kind == pxs::devices::Kind::Timecode ? devices.all().front()->id : 0;
+    QComboBox *rate = nullptr;
+    for (auto *c : manager.findChildren<QComboBox *>()) if (c->isVisible() && c->findText(Timecode::rateName(TcRate::Fps2997Df)) >= 0) rate = c;
+    CHECK(rate);
+    if (rate && tc) {
+        const TcRate was = manager.timecodes().settings(tc).rate;
+        rate->setCurrentIndex(int(TcRate::Fps2997Df));
+        rate->activated(int(TcRate::Fps2997Df));
+        CHECK(manager.timecodes().settings(tc).rate == TcRate::Fps2997Df);
+        undo.undo();
+        CHECK(manager.timecodes().settings(tc).rate == was);
+        undo.redo();
+        CHECK(manager.timecodes().settings(tc).rate == TcRate::Fps2997Df);
+    }
     std::printf(failures ? "%d failure(s)\n" : "manager: ok\n", failures);
     return failures ? 1 : 0;
 }
