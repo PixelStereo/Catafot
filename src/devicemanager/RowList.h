@@ -1,4 +1,4 @@
-// The lists of the Device Manager: a row says what it is (a dot for its state, its name, then where it is), and an empty list says what to do.
+// The lists of the device manager: a row says what it is (a dot for its state, its name, then where it is), and an empty list says what to do.
 #pragma once
 #include <pxs/Theme.h>
 
@@ -6,7 +6,7 @@
 #include <QPainter>
 #include <QStyledItemDelegate>
 
-namespace rows {
+namespace devman::rows {
 enum Role { Id = Qt::UserRole, Online = Qt::UserRole + 1, Subtitle = Qt::UserRole + 2 };
 
 class Delegate : public QStyledItemDelegate
@@ -65,4 +65,4 @@ protected:
 private:
     QString m_hint;
 };
-} // namespace rows
+} // namespace devman::rows

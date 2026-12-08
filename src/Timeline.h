@@ -1,16 +1,16 @@
 // The timeline of pxs-qt (its editor: keys or a wave on each track, its transport) driving what a track is aimed at:
-//  - a MIDI port: a channel, and a control change, the pitch bend, the pressure, a program change, or a note (flags only);
-//  - an OSC port: an address, over the range typed (a float);
+//  - a MIDI device: a channel, and a control change, the pitch bend, the pressure, a program change, or a note (flags only);
+//  - an OSC device: an address, over the range typed (a float);
 //  - the DMX: a channel of a universe (0 to 255), taken as the grid does (the channel is ours until it is let go).
-// A track says which in two words, as the timelines of pxs-qt do: its holder (the port of the Device Manager, 0 for the DMX) and its
-// path: "ch3/cc/74", "ch1/bend", "ch1/pressure", "ch1/program", "ch1/note/60", "/an/address", "dmx/1/12". Every message sent is a line of the Log.
+// A track says which in two words, as the timelines of pxs-qt do: its holder (the device, 0 for the DMX) and its path: "ch3/cc/74",
+// "ch1/bend", "ch1/pressure", "ch1/program", "ch1/note/60", "/an/address", "dmx/1/12". What is sent goes to every output of the device,
+// through the router of the device manager. The name and the kind of each device aimed at are kept with the tracks: one that is gone is
+// still named, and its tracks are given to another one in one go.
 #pragma once
-#include "Common.h"
+#include "Context.h"
 #include "Messages.h"
 
 #include <AnimPlayer.h>
-#include <pxs/Devices.h>
-#include <pxs/Midi.h>
 #include <pxs/TimelineEditor.h>
 #include <pxs/TimelineHost.h>
 
@@ -19,8 +19,7 @@
 #include <QElapsedTimer>
 #include <QGridLayout>
 #include <QHBoxLayout>
-#include <QHostAddress>
-#include <QHostInfo>
+#include <QPointer>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
@@ -29,10 +28,15 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTimer>
-#include <QUdpSocket>
 #include <QVBoxLayout>
 #include <map>
 #include <set>
+#include <optional>
+#include <functional>
+#include <vector>
+#include <algorithm>
+#include <cmath>
+#include <array>
 
 namespace timelinepath {
 inline QString midi(int channel, const QString &what, int number = -1)
@@ -79,14 +83,13 @@ inline std::pair<double, double> defaultRange(const QString &path)
 class Timeline : public QWidget
 {
 public:
-    std::function<void()> changed;                 // what is to be saved
-    std::function<bool(pxs::devices::Kind)> muted; // a protocol that is muted is not sent to
+    std::function<void()> changed; // what is to be saved
     // The DMX: a channel is set (the grid's levels, the channel is ours), then once a step it is all sent; or a channel is let go
     std::function<void(int universe, int channel, int value)> dmx;
     std::function<void()> dmxDone;
     std::function<void(int universe, int channel)> dmxRelease;
 
-    explicit Timeline(pxs::devices::Devices &devices) : m_dev(devices), m_host(this), m_sink(this)
+    explicit Timeline(devman::Context &context) : m_context(context), m_dev(context.devices), m_host(this), m_sink(this)
     {
         m_anim.id = 1;
         m_anim.name = QStringLiteral("Timeline");
@@ -98,13 +101,32 @@ public:
         m_problem = new QLabel;
         m_problem->setWordWrap(true);
         v->addWidget(m_view, 1);
+        m_lost = new QWidget;
+        m_lost->setObjectName(QStringLiteral("relinkBar"));
+        auto *lost = new QHBoxLayout(m_lost);
+        lost->setContentsMargins(8, 0, 8, 0);
+        m_lostText = new QLabel;
+        m_lostText->setWordWrap(true);
+        m_lostTo = new QComboBox;
+        m_lostTo->setObjectName(QStringLiteral("relinkTo"));
+        auto *relinkButton = new QPushButton(tr("Relink"));
+        relinkButton->setObjectName(QStringLiteral("relink"));
+        lost->addWidget(m_lostText, 1);
+        lost->addWidget(m_lostTo);
+        lost->addWidget(relinkButton);
+        connect(relinkButton, &QPushButton::clicked, this, [this] {
+            if (m_lostTo->currentIndex() >= 0) relink(m_lostHolder, m_lostTo->currentData().toULongLong());
+        });
+        m_lost->hide();
+        v->addWidget(m_lost);
         v->addWidget(m_problem);
         m_timer.setTimerType(Qt::PreciseTimer);
         m_timer.setInterval(10);
         connect(&m_timer, &QTimer::timeout, this, [this] { tick(); });
         m_clock.start();
+        m_uptime.start();
         m_timer.start();
-        connect(&m_dev, &pxs::devices::Devices::changed, this, [this] { m_view->reload(); });
+        connect(&m_dev, &pxs::devices::Devices::changed, this, [this] { redraw(); });
     }
 
     QJsonObject toJson() const
@@ -113,7 +135,14 @@ public:
         for (const auto &[key, r] : m_host.ranges)
             if (usedBy(key.first, key.second))
                 ranges.append(QJsonObject{{"holder", double(key.first)}, {"path", key.second}, {"min", r.first}, {"max", r.second}});
-        return QJsonObject{{"timeline", animationDefinitionToJson(m_anim)}, {"ranges", ranges}};
+        QJsonArray targets;
+        std::set<quint64> listed;
+        for (const auto &t : m_anim.tracks) {
+            const auto target = targetOf(t.layer);
+            if (t.layer && target && listed.insert(t.layer).second)
+                targets.append(QJsonObject{{"holder", double(t.layer)}, {"kind", int(target->first)}, {"name", target->second}});
+        }
+        return QJsonObject{{"timeline", animationDefinitionToJson(m_anim)}, {"ranges", ranges}, {"targets", targets}};
     }
     void fromJson(const QJsonObject &o)
     {
@@ -128,13 +157,91 @@ public:
         fresh.name = QStringLiteral("Timeline");
         if (const auto loaded = animationDefinitionFromJson(o.value("timeline").toObject())) fresh = *loaded;
         m_anim = fresh;
+        m_targets.clear(); // another project's names never answer for this one's devices
+        for (const auto &v : o.value("targets").toArray()) {
+            const QJsonObject target = v.toObject();
+            m_targets[quint64(target.value("holder").toDouble())] = {pxs::devices::Kind(target.value("kind").toInt()), target.value("name").toString()};
+        }
+        redraw();
+    }
+    // The tracks aimed at one device are given to another of its kind
+    void relink(quint64 from, quint64 to)
+    {
+        const auto was = targetOf(from);
+        const auto *d = m_dev.find(to);
+        if (!from || !d || (was && was->first != d->kind)) return;
+        for (auto &t : m_anim.tracks) {
+            if (t.layer != from) continue;
+            if (const auto range = m_host.ranges.find({from, t.param}); range != m_host.ranges.end()) m_host.ranges[{to, t.param}] = range->second;
+            t.layer = to;
+        }
+        m_last.clear();
+        m_lastReal.clear();
+        m_failed.clear();
+        remember();
+        showLost();
         m_view->reload();
+        if (changed) changed();
     }
     void transport(AnimAction action, double time = 0) { control(action, time); } // the buttons of the editor do the same
     int trackCount() const { return int(m_anim.tracks.size()); }
     const Animation &animation() const { return m_anim; }
 
 private:
+    // ---- the devices aimed at, whether they are there or not
+    // The editor keeps its rows when the tracks are the same: what they say of the devices is written again, but only when a name or a
+    // device changed, since the devices also tell of what happens on the network while an address is being typed
+    void redraw()
+    {
+        remember();
+        showLost();
+        m_view->reload();
+        QString named;
+        for (const auto *d : m_dev.all()) named += QStringLiteral("%1/%2/%3;").arg(d->id).arg(int(d->kind)).arg(QString::fromStdString(d->name));
+        for (const auto &[holder, target] : m_targets) named += QStringLiteral("%1=%2;").arg(holder).arg(target.second);
+        if (named == m_named) return;
+        m_named = named;
+        m_view->refill();
+    }
+    std::optional<std::pair<pxs::devices::Kind, QString>> targetOf(quint64 holder) const
+    {
+        if (const auto *d = m_dev.find(holder)) return std::make_pair(d->kind, QString::fromStdString(d->name));
+        if (const auto it = m_targets.find(holder); it != m_targets.end()) return it->second;
+        return std::nullopt;
+    }
+    void remember()
+    {
+        for (const auto &t : m_anim.tracks)
+            if (const auto *d = m_dev.find(t.layer)) m_targets[t.layer] = {d->kind, QString::fromStdString(d->name)};
+    }
+    static QString targetText(const std::pair<pxs::devices::Kind, QString> &target)
+    {
+        return (target.first == pxs::devices::Kind::Osc ? tr("OSC · %1") : tr("MIDI · %1")).arg(target.second);
+    }
+    // The bar under the tracks: the first device that is gone, how many tracks aim at it, and what could take them
+    void showLost()
+    {
+        m_lostHolder = 0;
+        for (const auto &t : m_anim.tracks)
+            if (t.layer && !m_dev.find(t.layer)) { m_lostHolder = t.layer; break; }
+        m_lost->setVisible(m_lostHolder != 0);
+        if (!m_lostHolder) return;
+        int tracks = 0;
+        for (const auto &t : m_anim.tracks) tracks += t.layer == m_lostHolder;
+        const auto target = targetOf(m_lostHolder);
+        m_lostText->setText(tr("%n track(s) aim at %1, which is gone.", nullptr, tracks).arg(target ? targetText(*target) : tr("a device")));
+        const quint64 chosen = m_lostTo->currentData().toULongLong();
+        m_lostTo->clear();
+        for (const auto *d : m_dev.all())
+            if ((d->kind == pxs::devices::Kind::Osc || d->kind == pxs::devices::Kind::Midi) && (!target || d->kind == target->first))
+                m_lostTo->addItem(targetText({d->kind, QString::fromStdString(d->name)}), qulonglong(d->id));
+        m_lostTo->setCurrentIndex(std::max(0, m_lostTo->findData(qulonglong(chosen))));
+        const bool any = m_lostTo->count() > 0;
+        m_lostTo->setVisible(any);
+        m_lost->findChild<QPushButton *>()->setEnabled(any);
+        if (!any) m_lostText->setText(m_lostText->text() + QLatin1Char(' ') + tr("Add a device of that kind to relink them."));
+    }
+
     // ---- what a track can be aimed at, as the editor asks
     struct Host : TimelineHost {
         explicit Host(Timeline *t) : tl(t) {}
@@ -188,16 +295,25 @@ private:
         }
     };
 
-    static QString oscLine(const QString &address) { return address + QStringLiteral(" f:$"); }
-
     // One value to its target; false when nothing was sent. `event`: a flag (a note is on, then off 100 ms later) and not a value of a lane
     bool put(quint64 holder, const QString &path, double value, bool event)
     {
         const auto problem = [this](const QString &why) { m_problem->setText(why); return false; };
+        const auto target = std::make_pair(holder, path);
+        // A partial send (one output of several) is said, and counts as sent
+        const auto sent = [this, target](const devman::Router::Result &r) {
+            m_problem->setText(r.problem);
+            if (r.sent > 0) m_failed.erase(target);
+            else m_failed[target] = m_uptime.elapsed();
+            return r.sent > 0;
+        };
+        // A target that took nothing is left alone for a moment: opening a port that is not there, a hundred times a second, stalls the window
+        if (const auto failed = m_failed.find(target); !event && failed != m_failed.end() && m_uptime.elapsed() - failed->second < 500)
+            return false;
         int universe = 0, channel = 0;
         if (!holder) {
             if (!timelinepath::parseDmx(path, &universe, &channel)) return problem(tr("%1: not a DMX channel").arg(path));
-            if (muted && muted(pxs::devices::Kind::Dmx)) return problem(tr("DMX is muted"));
+            if (m_context.router.muted(devman::Kind::Dmx)) return problem(tr("DMX is muted"));
             const int level = std::clamp(int(std::lround(value)), 0, 255);
             if (!event && m_last.count({holder, path}) && m_last[{holder, path}] == level) return false;
             m_last[{holder, path}] = level;
@@ -205,78 +321,41 @@ private:
             m_held.insert({universe, channel});
             return true;
         }
-        const auto *p = m_dev.endpoint(holder);
-        if (!p) return problem(tr("%1: its port is gone").arg(path));
-        if (muted && muted(p->kind)) return problem(tr("%1 is muted").arg(p->kind == pxs::devices::Kind::Osc ? QStringLiteral("OSC") : QStringLiteral("MIDI")));
-        QString error;
-        if (p->kind == pxs::devices::Kind::Osc) {
-            const double rounded = value;
-            if (!event && m_lastReal.count({holder, path}) && m_lastReal[{holder, path}] == rounded) return false;
-            m_lastReal[{holder, path}] = rounded;
-            QString shown;
-            const QByteArray packet = oscPacket(oscLine(path), value, &shown, &error);
-            if (packet.isEmpty()) return problem(error);
-            const QString host = QString::fromStdString(p->host);
-            QHostAddress address(host);
-            if (address.isNull()) {
-                if (!m_hosts.count(host))
-                    for (const auto &a : QHostInfo::fromName(host).addresses())
-                        if (a.protocol() == QAbstractSocket::IPv4Protocol) { m_hosts[host] = a; break; }
-                address = m_hosts[host];
-            }
-            if (m_socket.writeDatagram(packet, address, quint16(p->port)) < 0) return problem(m_socket.errorString());
-            logEvent(EventLog::OscOut, [&] { return QStringLiteral("%1:%2 %3").arg(host).arg(p->port).arg(shown); });
-            m_problem->clear();
+        const auto *d = m_dev.find(holder);
+        if (!d) {
+            const auto target = targetOf(holder);
+            return problem(tr("%1: %2 is gone").arg(path, target ? targetText(*target) : tr("its device")));
+        }
+        if (d->kind == devman::Kind::Osc) {
+            if (!event && m_lastReal.count({holder, path}) && m_lastReal[{holder, path}] == value) return false;
+            if (!sent(m_context.router.sendOsc(holder, path, value))) return false;
+            m_lastReal[{holder, path}] = value; // only what left: a host found later gets the value
             return true;
         }
         timelinepath::Midi m;
         if (!timelinepath::parseMidi(path, &m)) return problem(tr("%1: not a MIDI target").arg(path));
-        if (!event && m.what == QLatin1String("note")) return problem(tr("%1: a note is sent by flags, uncheck Interpolate and Hold").arg(path));
+        const bool note = m.what == QLatin1String("note");
+        if (!event && note) return problem(tr("%1: a note is sent by flags, uncheck Interpolate and Hold").arg(path));
         const int level = std::lround(value);
-        if (!event && m.what != QLatin1String("note") && m_last.count({holder, path}) && m_last[{holder, path}] == level) return false;
-        m_last[{holder, path}] = level;
+        if (!event && m_last.count({holder, path}) && m_last[{holder, path}] == level) return false;
         const QString line = m.what == QLatin1String("cc") ? QStringLiteral("cc %1").arg(m.number)
             : m.what == QLatin1String("program") ? QStringLiteral("pc")
-            : m.what == QLatin1String("note") ? QStringLiteral("note %1").arg(m.number)
+            : note ? QStringLiteral("note %1").arg(m.number)
             : m.what; // bend, pressure
-        const bool ok = sendMidi(*p, line, m.channel, m.what == QLatin1String("note") && value <= 0 ? 100 : value);
-        if (ok && m.what == QLatin1String("note"))
+        if (!sent(sendMidi(holder, line, m.channel, note && value <= 0 ? 100 : value))) return false;
+        m_last[{holder, path}] = level;
+        if (note)
             QTimer::singleShot(100, this, [this, holder, m] { // released: a flag has no length
-                if (const auto *q = m_dev.endpoint(holder)) sendMidi(*q, QStringLiteral("off %1").arg(m.number), m.channel, 0);
+                sendMidi(holder, QStringLiteral("off %1").arg(m.number), m.channel, 0);
             });
-        return ok;
+        return true;
     }
-    bool sendMidi(const pxs::devices::Endpoint &p, const QString &line, int channel, double value)
+    devman::Router::Result sendMidi(quint64 device, const QString &line, int channel, double value)
     {
         QString error;
         const auto messages = midiMessages(line, {channel}, value, &error);
-        if (messages.empty()) { m_problem->setText(error); return false; }
-        QString to;
-        std::shared_ptr<pxs::midi::Output> out;
-        if (p.isVirtual()) {
-            to = QString::fromStdString(pxs::core::device::virtualPortName(p, pxs::devices::Direction::Out));
-            out = m_outputs[to]; // asked for once: opening takes the lock of the ports, which a port being made holds
-            if (!out) {
-                out = pxs::midi::virtualOutput(to, &error);
-                m_outputs[to] = out;
-            }
-        } else {
-            to = QString::fromStdString(p.midiPort);
-            if (to.isEmpty()) to = pxs::midi::outputNames().value(0);
-            out = m_outputs[to];
-            if (!out) {
-                out = std::make_shared<pxs::midi::Output>();
-                if (out->open(to, &error)) m_outputs[to] = out;
-                else out.reset();
-            }
-        }
-        if (!out) { m_problem->setText(error); return false; }
-        for (const MidiBytes &bytes : messages) {
-            out->send(bytes);
-            logEvent(EventLog::MidiOut, [&] { return to + QStringLiteral(" · ") + midiText(bytes.data(), bytes.size()); });
-        }
-        m_problem->clear();
-        return true;
+        if (messages.empty()) return {0, error};
+        return m_context.router.sendMidi(device, messages);
     }
 
     // ---- the transport: the clock is ours (10 ms), the values go through the sink
@@ -310,7 +389,7 @@ private:
     }
     void control(AnimAction action, double time)
     {
-        if (action == AnimAction::Play || action == AnimAction::Rewind || action == AnimAction::Stop) { m_last.clear(); m_lastReal.clear(); }
+        if (action == AnimAction::Play || action == AnimAction::Rewind || action == AnimAction::Stop) { m_last.clear(); m_lastReal.clear(); m_failed.clear(); }
         m_player.control(m_anim, action, time, m_anim.loop, m_anim.repeat, m_sink);
         if (dmxDone) dmxDone();
     }
@@ -322,6 +401,8 @@ private:
         m_anim.duration = after.duration;
         m_anim.speed = after.speed;
         if (loopChanged) m_anim.setLoop(after.loop, after.repeat);
+        remember();
+        showLost();
         if (changed) changed();
     }
 
@@ -337,12 +418,15 @@ private:
             m_set = true;
             const quint64 holder = track().layer;
             m_port->clear();
-            for (const auto *p : m_tl->m_dev.endpoints()) {
-                if (p->kind == pxs::devices::Kind::Midi) m_port->addItem(tr("MIDI · %1").arg(QString::fromStdString(p->name)), qulonglong(p->id));
-                if (p->kind == pxs::devices::Kind::Osc) m_port->addItem(tr("OSC · %1").arg(QString::fromStdString(p->name)), qulonglong(p->id));
+            for (const auto *d : m_tl->m_dev.all()) {
+                if (d->kind == pxs::devices::Kind::Midi) m_port->addItem(tr("MIDI · %1").arg(QString::fromStdString(d->name)), qulonglong(d->id));
+                if (d->kind == pxs::devices::Kind::Osc) m_port->addItem(tr("OSC · %1").arg(QString::fromStdString(d->name)), qulonglong(d->id));
             }
             m_port->addItem(tr("DMX"), qulonglong(0));
-            if (m_port->findData(qulonglong(holder)) < 0) m_port->addItem(tr("(a port that is gone)"), qulonglong(holder));
+            if (m_port->findData(qulonglong(holder)) < 0) {
+                const auto target = m_tl->targetOf(holder);
+                m_port->addItem(target ? tr("%1 (gone)").arg(targetText(*target)) : tr("(a device that is gone)"), qulonglong(holder));
+            }
             m_port->setCurrentIndex(m_port->findData(qulonglong(holder)));
             const auto kind = kindOf(holder);
             m_pages->setCurrentIndex(kind == pxs::devices::Kind::Midi ? 0 : kind == pxs::devices::Kind::Osc ? 1 : 2);
@@ -368,7 +452,7 @@ private:
         void buildHeader(QGridLayout *g) override
         {
             m_port = new QComboBox;
-            m_port->setToolTip(tr("The port the track sends to: a MIDI or an OSC port of the Device Manager, or the DMX"));
+            m_port->setToolTip(tr("What the track sends to: a MIDI or an OSC device of the Device Manager, or the DMX"));
             g->addWidget(m_port, g->rowCount(), 0, 1, 4);
             m_pages = new QStackedWidget;
             auto *midi = new QWidget;
@@ -388,8 +472,8 @@ private:
             mh->addWidget(m_channel);
             mh->addWidget(m_what, 1);
             mh->addWidget(m_number);
-            auto *osc = new QWidget;
-            auto *oh = new QHBoxLayout(osc);
+            auto *osc = new QWidget; // the address on a line of its own: where the track points is read whole
+            auto *oh = new QGridLayout(osc);
             oh->setContentsMargins(0, 0, 0, 0);
             m_address = new QLineEdit;
             m_address->setPlaceholderText(QStringLiteral("/address"));
@@ -398,9 +482,9 @@ private:
             for (auto *s : {m_min, m_max}) { s->setRange(-1e6, 1e6); s->setDecimals(3); }
             m_min->setPrefix(tr("min "));
             m_max->setPrefix(tr("max "));
-            oh->addWidget(m_address, 1);
-            oh->addWidget(m_min);
-            oh->addWidget(m_max);
+            oh->addWidget(m_address, 0, 0, 1, 2);
+            oh->addWidget(m_min, 1, 0);
+            oh->addWidget(m_max, 1, 1);
             auto *dmx = new QWidget;
             auto *dh = new QHBoxLayout(dmx);
             dh->setContentsMargins(0, 0, 0, 0);
@@ -433,8 +517,8 @@ private:
         pxs::devices::Kind kindOf(quint64 holder) const
         {
             if (!holder) return pxs::devices::Kind::Dmx;
-            const auto *p = m_tl->m_dev.endpoint(holder);
-            return p ? p->kind : pxs::devices::Kind::Midi;
+            const auto target = m_tl->targetOf(holder);
+            return target ? target->first : pxs::devices::Kind::Midi;
         }
         void retarget()
         {
@@ -484,11 +568,17 @@ private:
     {
     public:
         Timeline *tl;
+        std::vector<QPointer<Row>> rows; // one for each track, in their order
+        void refill()
+        {
+            for (size_t i = 0; i < std::min(rows.size(), tl->m_anim.tracks.size()); ++i)
+                if (rows[i]) rows[i]->fill();
+        }
         explicit View(Timeline *t) : AnimEditor(&t->m_host, nullptr, Layout::Side, true), tl(t)
         {
             auto *bottom = new QHBoxLayout;
             auto *add = new QPushButton(tr("+ Track"));
-            add->setToolTip(tr("A track for the first port of the Device Manager (MIDI, else OSC, else DMX): its target is chosen on the track"));
+            add->setToolTip(tr("A track for the first device (MIDI, else OSC, else DMX): its target is chosen on the track"));
             bottom->addWidget(add);
             bottom->addStretch(1);
             mainLayout()->addLayout(bottom);
@@ -496,7 +586,7 @@ private:
                 AnimTrack t;
                 t.layer = 0;
                 t.param = timelinepath::dmx(1, 1);
-                for (const auto *p : tl->m_dev.endpoints()) {
+                for (const auto *p : tl->m_dev.all()) {
                     if (p->kind == pxs::devices::Kind::Midi) { t.layer = p->id; t.param = timelinepath::midi(1, QStringLiteral("cc"), 1); break; }
                     if (p->kind == pxs::devices::Kind::Osc && !t.layer) { t.layer = p->id; t.param = QStringLiteral("/value"); }
                 }
@@ -534,11 +624,18 @@ private:
         bool fetch(Animation *a) const override { *a = tl->m_anim; return true; }
         void store(const Animation &, const Animation &after, const QString &, const QString &) override { tl->store(after); }
         void control(AnimAction action, double time) override { tl->control(action, time); }
-        pxs::timelineview::TrackRow *makeRow(int index) override { return new Row(this, index); }
+        pxs::timelineview::TrackRow *makeRow(int index) override
+        {
+            if (index == 0) rows.clear();
+            auto *row = new Row(this, index);
+            rows.push_back(row);
+            return row;
+        }
     };
     friend class View;
     friend class Row;
 
+    devman::Context &m_context;
     pxs::devices::Devices &m_dev;
     Host m_host;
     Sink m_sink;
@@ -547,10 +644,14 @@ private:
     View *m_view = nullptr;
     QLabel *m_problem = nullptr;
     QTimer m_timer;
-    QElapsedTimer m_clock;
-    QUdpSocket m_socket;
-    std::map<QString, std::shared_ptr<pxs::midi::Output>> m_outputs;
-    std::map<QString, QHostAddress> m_hosts;
+    QElapsedTimer m_clock, m_uptime;
+    std::map<std::pair<quint64, QString>, qint64> m_failed;  // when a target last took nothing
+    std::map<quint64, std::pair<pxs::devices::Kind, QString>> m_targets; // what each device aimed at was last: its kind and its name
+    QWidget *m_lost = nullptr;
+    QLabel *m_lostText = nullptr;
+    QComboBox *m_lostTo = nullptr;
+    quint64 m_lostHolder = 0;
+    QString m_named; // the devices as the rows last wrote them
     std::map<std::pair<quint64, QString>, int> m_last;      // the last whole value sent: the same is not sent again
     std::map<std::pair<quint64, QString>, double> m_lastReal;
     std::set<std::pair<int, int>> m_held;                   // the DMX channels the timeline has taken

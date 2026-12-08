@@ -12,6 +12,21 @@ set(PXS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(PXS_CORE_BUILD_RTMIDI ON CACHE BOOL "" FORCE) # the MIDI ports (CoreMIDI, WinMM, ALSA)
 add_subdirectory(third_party/pxs-qt EXCLUDE_FROM_ALL)
 
+# The device manager, with nothing of Synop: what a host needs (its devices, its DMX sender) it gives. In two libraries, so that one without
+# audio needs neither Qt Multimedia nor miniaudio
+add_library(devicemanager STATIC src/devicemanager/Ports.cpp src/devicemanager/History.cpp src/devicemanager/Router.cpp
+  src/devicemanager/Connections.cpp src/devicemanager/ListPage.cpp src/devicemanager/Pages.cpp src/devicemanager/ParameterControl.cpp
+  src/devicemanager/OscQueryView.cpp src/devicemanager/Manager.cpp src/devicemanager/DmxPage.cpp)
+set_target_properties(devicemanager PROPERTIES AUTOMOC ON)
+target_include_directories(devicemanager PUBLIC src/devicemanager)
+target_link_libraries(devicemanager PUBLIC pxs::devices pxs::oscclient pxs::midi pxs::controls pxs::dmxout pxs::dmxoutview pxs::dmxnet pxs::dmxview pxs::theme pxs::widgets Qt6::Widgets Qt6::Network)
+
+# miniaudio (single header): the audio outputs of the LTC, with their channels
+add_library(devicemanager_media STATIC src/devicemanager/media/Timecodes.cpp src/devicemanager/media/MediaPages.cpp src/devicemanager/media/Miniaudio.cpp)
+set_target_properties(devicemanager_media PROPERTIES AUTOMOC ON)
+target_include_directories(devicemanager_media PUBLIC src/devicemanager/media PRIVATE third_party/miniaudio)
+target_link_libraries(devicemanager_media PUBLIC devicemanager pxs::timecode Qt6::Multimedia PRIVATE ${CMAKE_DL_LIBS})
+
 # The Log panel of NyxMap (the events of OSC and MIDI, merged when repeated, shown ten times a second at most)
 # The icon: the .icns in the bundle's Resources, the .ico in the Windows executable
 set(SYNOP_ICON packaging/synop.icns)
@@ -20,12 +35,10 @@ if(WIN32)
   configure_file(packaging/synop.rc.in "${CMAKE_BINARY_DIR}/synop.rc" @ONLY)
   set(SYNOP_ICON "${CMAKE_BINARY_DIR}/synop.rc")
 endif()
-add_executable(Synop WIN32 MACOSX_BUNDLE ${SYNOP_ICON} src/main.cpp src/Miniaudio.cpp src/log/EventLog.cpp src/log/LogModel.cpp src/log/LogPanel.cpp)
+add_executable(Synop WIN32 MACOSX_BUNDLE ${SYNOP_ICON} src/main.cpp src/log/EventLog.cpp src/log/LogModel.cpp src/log/LogPanel.cpp)
 set_target_properties(Synop PROPERTIES AUTOMOC ON)
-# miniaudio (single header): the audio outputs of the LTC, with their channels
-target_include_directories(Synop PRIVATE src/log third_party/miniaudio)
-target_link_libraries(Synop PRIVATE ${CMAKE_DL_LIBS})
-target_link_libraries(Synop PRIVATE pxs::devices pxs::oscclient pxs::midi pxs::dmxout pxs::dmxoutview pxs::dmxnet pxs::dmxview pxs::timecode pxs::timelineview pxs::theme pxs::widgets Qt6::Widgets Qt6::Multimedia)
+target_include_directories(Synop PRIVATE src src/log)
+target_link_libraries(Synop PRIVATE devicemanager_media pxs::timelineview)
 target_compile_definitions(Synop PRIVATE SYNOP_NAME="${SYNOP_APP_NAME}")
 # Info.plist: macOS asks the user before an application listens to an audio input (LTC, the level of a device)
 set_target_properties(Synop PROPERTIES OUTPUT_NAME "${SYNOP_APP_NAME}"
@@ -41,10 +54,14 @@ endif()
 option(SYNOP_BUILD_TESTS "Build the tests" OFF)
 if(SYNOP_BUILD_TESTS)
   enable_testing()
-  add_executable(synop_manager_test test/manager_test.cpp src/Miniaudio.cpp src/log/EventLog.cpp src/log/LogModel.cpp src/log/LogPanel.cpp)
+  add_executable(synop_manager_test test/manager_test.cpp src/log/EventLog.cpp src/log/LogModel.cpp src/log/LogPanel.cpp)
   set_target_properties(synop_manager_test PROPERTIES AUTOMOC ON)
-  target_include_directories(synop_manager_test PRIVATE src src/log third_party/miniaudio)
-  target_link_libraries(synop_manager_test PRIVATE ${CMAKE_DL_LIBS} pxs::devices pxs::oscclient pxs::midi pxs::dmxout pxs::dmxoutview pxs::dmxnet pxs::dmxview pxs::timecode pxs::timelineview pxs::theme pxs::widgets Qt6::Widgets Qt6::Multimedia)
+  target_include_directories(synop_manager_test PRIVATE src src/log)
+  target_link_libraries(synop_manager_test PRIVATE devicemanager_media pxs::timelineview)
+  add_executable(synop_devicemanager_test test/devicemanager_test.cpp)
+  target_link_libraries(synop_devicemanager_test PRIVATE devicemanager_media pxs::oscclient pxs::tree)
+  add_test(NAME devicemanager COMMAND synop_devicemanager_test)
+  set_tests_properties(devicemanager PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   add_executable(synop_project_test test/project_test.cpp)
   target_include_directories(synop_project_test PRIVATE src)
   target_link_libraries(synop_project_test PRIVATE Qt6::Core)

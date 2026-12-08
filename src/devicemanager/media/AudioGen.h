@@ -12,7 +12,7 @@
 #include <cstring>
 #include <random>
 
-namespace audiogen {
+namespace devman::audiogen {
 enum class Signal { White, Pink, Tone, Beep };
 enum class Channels { Both, Left, Right };
 
@@ -105,13 +105,14 @@ private:
     int m_channels;
 };
 
-// The device of the system named so (its description); "@default" or one that is gone: the default output
+// The device of the system named so (its description), "@default" for the system's. One that is not there is none: a test signal meant for
+// an output that was pulled out is not played on the speakers instead
 inline QAudioDevice output(const QString &name)
 {
-    if (name != QLatin1String("@default"))
-        for (const auto &d : QMediaDevices::audioOutputs())
-            if (d.description() == name) return d;
-    return QMediaDevices::defaultAudioOutput();
+    if (name.isEmpty() || name == QLatin1String("@default")) return QMediaDevices::defaultAudioOutput();
+    for (const auto &d : QMediaDevices::audioOutputs())
+        if (d.description() == name) return d;
+    return {};
 }
 
 class Player : public QObject
@@ -125,7 +126,7 @@ public:
     {
         stop();
         const QAudioDevice dev = output(deviceName);
-        if (dev.isNull()) { error = QObject::tr("No audio output"); return false; }
+        if (dev.isNull()) { error = QObject::tr("\"%1\" is not there").arg(deviceName); return false; }
         QAudioFormat f = dev.preferredFormat();
         f.setSampleFormat(QAudioFormat::Int16);
         if (!dev.isFormatSupported(f)) { error = QObject::tr("%1: no 16-bit format").arg(dev.description()); return false; }
@@ -157,4 +158,4 @@ private:
     QAudioSink *m_sink = nullptr;
     Stream *m_stream = nullptr;
 };
-} // namespace audiogen
+} // namespace devman::audiogen
