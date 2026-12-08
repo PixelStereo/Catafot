@@ -1,5 +1,5 @@
 // A vertical rail of pages, each a tab with its icon over its name, in the colours of the palette. Written to be moved to pxs-qt as it is:
-// nothing here knows Synop (the icons are functions the application gives, the actions are callbacks).
+// nothing here knows the application (the icons are functions the application gives, the actions are callbacks).
 //  - the page shown is a tab joined to the page beside the rail (its colour, its left corners rounded);
 //  - an entry that can be switched off is struck through when it is, and an Alt-click (⌥, or ⌘) switches it without opening it;
 //  - a right-click asks the application for a menu; the arrows of the keyboard move through the rail;
@@ -17,6 +17,8 @@
 #include <algorithm>
 #include <functional>
 #include <vector>
+
+namespace devman {
 
 class IconRail : public QWidget
 {
@@ -194,3 +196,5 @@ private:
     std::vector<State> m_state;
     int m_current = -1, m_hover = -1;
 };
+
+} // namespace devman

@@ -5,7 +5,7 @@
 #include <QPainterPath>
 #include <cmath>
 
-namespace railicons {
+namespace devman::railicons {
 inline void draw(QPainter &p, const QRectF &box, const std::function<void(QPainterPath &, QPainter &)> &shape)
 {
     p.save();
@@ -114,4 +114,4 @@ inline void log(QPainter &p, const QRectF &b)
         }
     });
 }
-} // namespace railicons
+} // namespace devman::railicons

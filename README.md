@@ -4,19 +4,20 @@
 No release to download yet.
 <!-- release-downloads:end -->
 
-**What the network, the MIDI ports and the DMX universes of this machine are saying, in one window.** An example application of [pxs-qt](https://github.com/PixelStereo/pxs-qt), (`src/Manager.h` is the Device Manager).
+**What the network, the MIDI ports and the DMX universes of this machine are saying, in one window.** An example application of [pxs-qt](https://github.com/PixelStereo/pxs-qt): the device manager in `src/devicemanager/`, with a timeline and a log of its own.
 
-A rail of kinds, each with a list on the left and the page of the selected row on the right. A device and its port are one row, made and removed together.
+A rail of kinds, each with a list on the left and the page of the selected row on the right. A row is a **device**; where it is connected is on its page, under **Sends to** and **Receives from**, as many lines as wanted. Ports are never made or removed by hand: choosing an address or a port makes it, and one nothing uses goes. Changing a line moves that device only; when others are still on the port it left, one button takes them along. What is sent to a device reaches every port it sends to. A MIDI port or an audio device that is not on the machine is shown as *not here*, by its name, and another one can be chosen. Alt-click on the rail mutes a kind: nothing of it is sent or heard.
 
-- **OSC:** a receiver (host, port) and a message to send it.
-- **OSCQuery:** the servers found by mDNS, or added by `host:port`; the tree with live values, a search field, and the control of the selected parameter (pxs slider or number, switch, button, text or JSON arguments).
-- **MIDI:** a port (or the virtual one of Synop), patched In and Out, and what comes in.
+- **OSC:** the addresses (`host:port`) a device sends to, the UDP ports it receives from, and a message to try them.
+- **OSCQuery:** the servers found by mDNS, or added by `host:port`; the tree with live values, a search field, and the control of the selected parameter (pxs controls on `oscquery::RemoteSource`).
+- **MIDI:** the ports a device is on (of the machine, or virtual), and a control change to try them.
 - **DMX:** the Art-Net and sACN outputs, and the 512-channel grid of a universe: monitor the network, click channels to send them.
 - **Timecode:** read from a MIDI port (MTC) or an audio input (LTC), or made here (rate, start, run); sent as MTC to MIDI ports, as LTC to a channel of audio outputs, and as ATC in an NDI source (needs the NDI Runtime).
-- **Audio:** a device of the machine and the level of its input.
-- **Timeline:** MIDI messages of every kind (on one or several channels) and OSC messages with every argument type, at a time or over a length with a value going from one number to another, to the ports of the manager.
+- **Audio:** a device of the machine, the level of its input and a test signal for its output.
+- **Timeline:** tracks with keys or a wave, aimed at a MIDI device (control change, pitch bend, pressure, program, note), an OSC device (a float at an address) or a DMX channel. A device removed stays named on its tracks, and one button gives them all to another.
+- **Log:** what is sent and heard.
 
-What is made by hand is kept between launches, and each device or port made, edited or removed, the settings of a timecode, the DMX outputs and the timeline, is one step to undo (Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z).
+What is made by hand is kept between launches, and each device made, connected, edited or removed, the settings of a timecode, the DMX outputs and the timeline, is one step to undo (Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z).
 
 ```sh
 git clone --recurse-submodules https://github.com/PixelStereo/Synop.git
@@ -24,7 +25,13 @@ cd Synop
 ./build.sh
 ```
 
-Qt 6.4 or newer with Qt Multimedia, and Qt WebSockets for devices that push their values. Built on `pxs::devices`, `pxs::oscclient`, `pxs::midi`, `pxs::timecode`, `pxs::dmxout`, `pxs::dmxoutview`, `pxs::dmxnet`, `pxs::dmxview`, `pxs::widgets` and `pxs::theme`. AGPL-3.0.
+Qt 6.4 or newer with Qt Multimedia, and Qt WebSockets for devices that push their values. AGPL-3.0.
+
+## Structure
+
+- `src/devicemanager/` (library `devicemanager`): the device manager, with nothing of Synop in it. The host gives its `pxs::devices::Devices` and its DMX sender, adds the pages it wants, and hears what is sent through hooks.
+- `src/devicemanager/media/` (library `devicemanager_media`): timecode and audio, which need Qt Multimedia and miniaudio.
+- `src/`: Synop itself: the window that puts the pages together, the timeline, the log, the NDI timecode.
 
 ## Test
 
@@ -32,7 +39,7 @@ Qt 6.4 or newer with Qt Multimedia, and Qt WebSockets for devices that push thei
 cmake -S . -B build -DSYNOP_BUILD_TESTS=ON && cmake --build build && ctest --test-dir build --output-on-failure
 ```
 
-`manager`: the Device Manager driven offscreen as a person does (the + and −, a rename, the timecode, the audio page), then undone and redone. `project`: the file of what is made by hand (atomic write, version, a damaged file put aside). Both run on Linux in the CI.
+`devicemanager`: the device manager on its own, driven offscreen (connections, several outputs over UDP, muting, timecode, audio page, the controls of an OSCQuery server). `manager`: Synop's window, its file, the timeline and the log. `project`: the file of what is made by hand (atomic write, version, a damaged file put aside). All run on Linux in the CI.
 
 ## Install
 

@@ -1,11 +1,12 @@
 #pragma once
-#include "Aliases.h"
 #include "Common.h"
+#include "Messages.h"
 
 #include <pxs/Midi.h>
 
 #include <QObject>
 #include <QTimer>
+#include <map>
 
 // Every MIDI input of the machine and the application's virtual ones, each message in the Log as it came. Looked for again
 // every few seconds, so that a controller plugged in is heard.
