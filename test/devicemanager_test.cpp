@@ -8,6 +8,9 @@
 #include "RailIcons.h"
 
 #include <ColorPicker.h>
+#include <QScrollBar>
+#include <QTreeWidget>
+#include <QWheelEvent>
 #include <Fields.h>
 #include <OscCodec.h>
 #include <pxs/OscService.h>
@@ -349,23 +352,37 @@ static void oscQuery()
     if (!view) return;
     pump([&] { return view->loaded(); });
     CHECK(view->loaded());
-    CHECK(view->select(QStringLiteral("/mix/level")));
-    settle();
-    auto *slider = view->findChild<SliderField *>();
+    // In the rows, without anything being selected
+    pump([&] { return view->editorAt(QStringLiteral("/mix/level")) && view->editorAt(QStringLiteral("/mix/color")); });
+    auto *row = view->editorAt(QStringLiteral("/mix/level"));
+    auto *slider = row ? row->findChild<SliderField *>() : nullptr;
     CHECK(slider);
     if (!slider) return;
     slider->valueEdited(1.0);
     pump([&] { return level > 0.99; });
     CHECK(level > 0.99);
     CHECK(wrote.contains(QStringLiteral("/mix/level")));
-    // A colour published one node per channel is one colour, from any of them
-    CHECK(view->select(QStringLiteral("/mix/color/g")));
-    settle();
-    auto *picker = view->findChild<ColorPicker *>();
+    // A colour published one node per channel is one colour, in the row above them
+    CHECK(!view->editorAt(QStringLiteral("/mix/color/g")));
+    auto *above = view->editorAt(QStringLiteral("/mix/color"));
+    auto *picker = above ? above->findChild<ColorPicker *>() : nullptr;
     CHECK(picker);
     if (picker) picker->colorEdited(QColor(0, 0, 255));
     pump([&] { return rgb[2] > 0.99 && rgb[0] < 0.01; });
     CHECK(rgb[2] > 0.99 && rgb[0] < 0.01 && wrote.contains(QStringLiteral("/mix/color/b")));
+    // The wheel over a row's widget scrolls the tree and leaves the value alone
+    {
+        auto *tree_ = view->findChild<QTreeWidget *>();
+        page.resize(900, 330);
+        settle();
+        QScrollBar *bar = tree_->verticalScrollBar();
+        bar->setValue(0);
+        const double value = slider->value();
+        QWheelEvent wheel(QPointF(3, 3), slider->mapToGlobal(QPointF(3, 3)), QPoint(0, -40), QPoint(0, -120), Qt::NoButton, Qt::NoModifier,
+                          Qt::NoScrollPhase, false);
+        QApplication::sendEvent(slider, &wheel);
+        CHECK(bar->maximum() > 0 && bar->value() > 0 && slider->value() == value);
+    }
     // Muted: the view and its connection go
     context.router.setMuted(Kind::OscQuery, true);
     settle();
