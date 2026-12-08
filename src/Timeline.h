@@ -7,6 +7,7 @@
 // through the router of the device manager. The name and the kind of each device aimed at are kept with the tracks: one that is gone is
 // still named, and its tracks are given to another one in one go.
 #pragma once
+#include "Absent.h"
 #include "Context.h"
 #include "Messages.h"
 
@@ -426,6 +427,7 @@ private:
             if (m_port->findData(qulonglong(holder)) < 0) {
                 const auto target = m_tl->targetOf(holder);
                 m_port->addItem(target ? tr("%1 (gone)").arg(targetText(*target)) : tr("(a device that is gone)"), qulonglong(holder));
+                devman::absent::mark(m_port, m_port->count() - 1);
             }
             m_port->setCurrentIndex(m_port->findData(qulonglong(holder)));
             const auto kind = kindOf(holder);
@@ -453,6 +455,7 @@ private:
         {
             m_port = new QComboBox;
             m_port->setToolTip(tr("What the track sends to: a MIDI or an OSC device of the Device Manager, or the DMX"));
+            devman::absent::follow(m_port);
             g->addWidget(m_port, g->rowCount(), 0, 1, 4);
             m_pages = new QStackedWidget;
             auto *midi = new QWidget;

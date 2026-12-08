@@ -26,7 +26,8 @@ public:
         quint64 id = 0;
         QString name, subtitle;
         bool online = false;
-        bool operator==(const Row &o) const { return id == o.id && name == o.name && subtitle == o.subtitle && online == o.online; }
+        bool absent = false; // what the subtitle names is not there
+        bool operator==(const Row &o) const { return id == o.id && name == o.name && subtitle == o.subtitle && online == o.online && absent == o.absent; }
     };
 
     quint64 current() const;
@@ -54,7 +55,7 @@ protected:
     // The state of a device, followed
     void stateRow(QFormLayout *form, quint64 device);
     // The rows of the devices of a kind
-    std::vector<Row> deviceRows(Kind kind, const std::function<QString(const Device &)> &subtitle) const;
+    std::vector<Row> deviceRows(Kind kind, const std::function<QString(const Device &, bool &absent)> &subtitle) const;
     // Renames a device, and the virtual MIDI port that carries its name with it (others see the port by that name)
     void renameDevice(quint64 id, const QString &name);
 

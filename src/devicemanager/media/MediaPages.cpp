@@ -1,4 +1,5 @@
 #include "MediaPages.h"
+#include "Absent.h"
 
 #include "AudioGen.h"
 
@@ -44,13 +45,16 @@ std::vector<ListPage::Row> TimecodePage::list() const
         if (d->kind != Kind::Timecode) continue;
         QString where = tr("%1 · generator").arg(Timecode::rateName(m_timecodes.settings(d->id).rate));
         int sends = 0;
+        bool absent = false;
         for (const Patch &p : d->patches) {
             if (p.direction == Direction::Out) ++sends;
-            else if (const Endpoint *e = m_context.devices.endpoint(p.endpoint))
+            else if (const Endpoint *e = m_context.devices.endpoint(p.endpoint)) {
+                absent = ports::missing(m_context.devices, *e);
                 where = tr("%1 · %2").arg(e->kind == Kind::Midi ? tr("MTC") : tr("LTC"), ports::describe(m_context.devices, *e));
+            }
         }
         if (sends) where += tr("  → %1").arg(sends);
-        out.push_back({d->id, qs(d->name), where, m_timecodes.online(d->id)});
+        out.push_back({d->id, qs(d->name), where, m_timecodes.online(d->id), absent});
     }
     return out;
 }
@@ -177,6 +181,7 @@ QWidget *TimecodePage::inspect(quint64 id)
     choices->push_back(std::nullopt);
     for (const Endpoint &e : midiPorts(true)) {
         source->addItem(tr("MTC · %1").arg(ports::describe(m_context.devices, e)));
+        if (ports::missing(m_context.devices, e)) absent::mark(source, source->count() - 1);
         choices->push_back(e);
     }
     for (const Endpoint &e : audioPorts(true)) {
@@ -190,8 +195,10 @@ QWidget *TimecodePage::inspect(quint64 id)
         source->addItem((in->kind == Kind::Midi ? tr("MTC · %1 (not here)") : tr("LTC · %1 (not here)")).arg(ports::label(*in)));
         choices->push_back(in);
         current = source->count() - 1;
+        absent::mark(source, current);
     }
     source->setCurrentIndex(current);
+    absent::follow(source);
     form->addRow(tr("Source"), source);
     connect(source, &QComboBox::activated, page, [this, id, choices](int i) {
         if (i >= 0 && size_t(i) < choices->size()) setSource(id, (*choices)[size_t(i)]);
@@ -273,6 +280,7 @@ QWidget *TimecodePage::inspect(quint64 id)
             if (eid && p.direction == Direction::Out && p.endpoint == eid) { patch = p; on = true; }
         auto *box = new QCheckBox((midi ? tr("MTC · %1") : tr("LTC · %1")).arg(ports::describe(m_context.devices, e)));
         box->setChecked(on);
+        if (ports::missing(m_context.devices, e)) absent::mark(box);
         auto *channel = new QSpinBox;
         channel->setRange(1, 64);
         channel->setPrefix(tr("channel "));
@@ -334,7 +342,7 @@ std::vector<ListPage::Row> AudioPage::list() const
 {
     std::vector<Row> out;
     for (const Endpoint *e : m_context.devices.endpoints())
-        if (e->kind == Kind::Audio) out.push_back({e->id, qs(e->name), ports::describe(m_context.devices, *e), there(*e)});
+        if (e->kind == Kind::Audio) out.push_back({e->id, qs(e->name), ports::describe(m_context.devices, *e), there(*e), ports::missing(m_context.devices, *e)});
     return out;
 }
 
@@ -403,8 +411,12 @@ QWidget *AudioPage::inspect(quint64 eid)
     for (const QString &n : names)
         device->addItem(inputs.contains(n) && outputs.contains(n) ? tr("%1 (in/out)").arg(n) : inputs.contains(n) ? tr("%1 (in)").arg(n) : tr("%1 (out)").arg(n), n);
     const QString kept = qs(e->audioDevice);
-    if (!kept.isEmpty() && device->findData(kept) < 0) device->addItem(tr("%1 (not here)").arg(kept), kept);
+    if (!kept.isEmpty() && device->findData(kept) < 0) {
+        device->addItem(tr("%1 (not here)").arg(kept), kept);
+        absent::mark(device, device->count() - 1);
+    }
     device->setCurrentIndex(std::max(0, device->findData(kept)));
+    absent::follow(device);
     form->addRow(tr("Device"), device);
     QStringList users;
     for (const Device *d : ports::users(m_context.devices, eid)) users << qs(d->name);
