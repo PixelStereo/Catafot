@@ -3,6 +3,7 @@
 #include <pxs/NodeEditor.h>
 #include <pxs/RemoteSource.h>
 
+#include <QCoreApplication>
 #include <QEvent>
 #include <QHeaderView>
 #include <QJsonDocument>
@@ -189,9 +190,9 @@ void OscQueryView::furnish(QTreeWidgetItem *item)
     };
     auto *editor = new pxs::remoteview::NodeEditor(*m_source, *node, read, write);
     // The row is already named: the editor's own name, its first label, is not repeated
-    auto *name = editor->findChild<QLabel *>(Qt::FindDirectChildrenOnly);
+    auto *name = editor->findChild<QLabel *>(QString(), Qt::FindDirectChildrenOnly);
     if (!name)
-        if (auto *inner = editor->findChild<QWidget *>(Qt::FindDirectChildrenOnly)) name = inner->findChild<QLabel *>(Qt::FindDirectChildrenOnly);
+        if (auto *inner = editor->findChild<QWidget *>(QString(), Qt::FindDirectChildrenOnly)) name = inner->findChild<QLabel *>(QString(), Qt::FindDirectChildrenOnly);
     if (name) name->hide();
     for (auto *text : editor->findChildren<QPlainTextEdit *>()) text->setFixedHeight(text->fontMetrics().lineSpacing() * 2 + 12);
     // The wheel scrolls the tree: it does not move a value passing under it
