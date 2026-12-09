@@ -202,6 +202,23 @@ static void midiConnections()
     CHECK(portsOf(devices, Kind::Midi) == 0);
     CHECK(in.add());
     CHECK(everyPatchHasItsPort(devices) && outs(devices, id, Direction::In).size() == 1);
+    // No port can be added once every one offered is on the device: "+ Add" is off, and on again as soon as one is let go
+    {
+        auto *add = out.findChild<QPushButton *>(QStringLiteral("addConnection"));
+        CHECK(add != nullptr);
+        settle();
+        CHECK(add && add->isEnabled());
+        int made = 0;
+        while (out.add() && made < 64) ++made;
+        settle();
+        CHECK(made > 0 && made < 64);
+        CHECK(add && !add->isEnabled());
+        const size_t before = outs(devices, id, Direction::Out).size();
+        CHECK(!out.add() && outs(devices, id, Direction::Out).size() == before); // and clicking it again does nothing
+        CHECK(out.remove(outs(devices, id, Direction::Out).front()));
+        settle();
+        CHECK(add && add->isEnabled());
+    }
     page.select(id);
     page.removeCurrent();
     CHECK(countOf(devices, Kind::Midi) == 0 && portsOf(devices, Kind::Midi) == 0);
