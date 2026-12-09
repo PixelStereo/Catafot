@@ -4,6 +4,7 @@
 #include "Context.h"
 
 #include <QWidget>
+#include <functional>
 #include <vector>
 
 class QLabel;
@@ -33,9 +34,10 @@ private:
     std::vector<Endpoint> midiChoices() const;
     QString structure() const;
     void build();
-    void buildLine(const Patch &patch);
+    void buildLine(const Patch &patch, const std::vector<Endpoint> &choices);
     void updateStates();
     void later(); // refresh once the widget that asks is done with its signal
+    void defer(std::function<void()> action); // what a line asks for, once its widget is done with its signal
 
     Context &m_context;
     quint64 m_device;
@@ -52,6 +54,7 @@ private:
     std::vector<Line> m_states;
     quint64 m_from = 0, m_to = 0; // the offer: the port left behind, where this device went
     QString m_problem;
+    bool m_building = false, m_again = false; // a refresh asked while the lines are being made waits for them
 };
 
 } // namespace devman
