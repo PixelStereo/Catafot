@@ -29,7 +29,7 @@ Qt 6.4 or newer with Qt Multimedia, and Qt WebSockets for devices that push thei
 
 ## Structure
 
-- `src/media/` (library `devicemanager_media`): the pages of the device manager that Synop adds to the ones of pxs-qt:: timecode and audio, which need Qt Multimedia and miniaudio.
+- `src/media/` (library `devicemanager_media`): the pages of the device manager that Synop adds to the ones of pxs-qt: timecode and audio, which need Qt Multimedia and miniaudio.
 - `src/`: Synop itself: the window that puts the pages together, the timeline, the log, the NDI timecode.
 
 ## Test
