@@ -33,6 +33,7 @@ private:
     std::vector<const Device *> leftBehind(quint64 endpoint) const; // the others still connected to it in this direction
     std::vector<Endpoint> midiChoices() const;
     QString structure() const;
+    void updateAdd(); // "+ Add" is there while there is a port left to add
     void build();
     void buildLine(const Patch &patch, const std::vector<Endpoint> &choices);
     void updateStates();
@@ -44,6 +45,7 @@ private:
     Direction m_direction;
     QVBoxLayout *m_lines = nullptr;
     QPushButton *m_add = nullptr;
+    mutable bool m_canAdd = true; // a port is left that this device is not on yet (set by structure())
     QWidget *m_body = nullptr;
     QString m_structure;
     struct Line {

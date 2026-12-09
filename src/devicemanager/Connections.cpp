@@ -166,9 +166,16 @@ QString Connections::structure() const
         parts << QStringLiteral("%1/%2/%3").arg(p.endpoint).arg(e ? qs(e->key()) : QString()).arg(p.channel);
         for (const Device *user : ports::users(m_context.devices, p.endpoint)) parts << qs(user->name);
     }
-    if (d->kind == Kind::Midi)
-        for (const Endpoint &choice : midiChoices()) parts << qs(choice.key());
-    else
+    m_canAdd = true; // an OSC port is always new
+    if (d->kind == Kind::Midi) {
+        m_canAdd = false;
+        const auto here = patches();
+        for (const Endpoint &choice : midiChoices()) {
+            parts << qs(choice.key());
+            const quint64 eid = ports::find(m_context.devices, choice);
+            if (!eid || std::none_of(here.begin(), here.end(), [eid](const Patch &p) { return p.endpoint == eid; })) m_canAdd = true;
+        }
+    } else
         for (const Endpoint *e : m_context.devices.endpoints())
             if (e->kind == Kind::Osc) parts << ports::label(*e);
     // The offer holds while both ports are there and someone is left behind
@@ -185,8 +192,17 @@ void Connections::refresh()
         m_again = true;
         return;
     }
-    if (structure() != m_structure) build();
+    const QString now = structure();
+    updateAdd();
+    if (now != m_structure) build();
     else updateStates();
+}
+
+void Connections::updateAdd()
+{
+    m_add->setEnabled(m_canAdd);
+    m_add->setToolTip(!m_canAdd ? tr("Every port is already used")
+                      : m_direction == Direction::Out ? tr("Send to one more port") : tr("Receive from one more port"));
 }
 
 void Connections::build()
@@ -246,6 +262,7 @@ void Connections::build()
     }
     if (!m_problem.isEmpty()) v->addWidget(new QLabel(m_problem));
     m_structure = structure();
+    updateAdd();
     updateStates();
 }
 
