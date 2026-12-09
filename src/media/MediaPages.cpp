@@ -19,6 +19,8 @@
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QMenu>
+#include <QFrame>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <cmath>
@@ -152,7 +154,8 @@ QString TimecodePage::signature(quint64 id) const
     const Device *d = m_context.devices.find(id);
     if (!d) return {};
     QStringList parts;
-    for (const Patch &p : d->patches) parts << QStringLiteral("%1/%2/%3").arg(p.endpoint).arg(int(p.direction)).arg(p.channel);
+    for (const Patch &p : d->patches) // what it is sent to is followed in place, so that the outputs stay open while they are switched
+        if (p.direction == Direction::In) parts << QStringLiteral("%1/%2/%3").arg(p.endpoint).arg(int(p.direction)).arg(p.channel);
     for (const bool inputs : {true, false}) {
         for (const Endpoint &e : midiPorts(inputs)) parts << qs(e.key());
         for (const Endpoint &e : audioPorts(inputs)) parts << qs(e.key());
@@ -257,52 +260,117 @@ QWidget *TimecodePage::inspect(quint64 id)
     bold.setBold(true);
     title->setFont(bold);
     v->addWidget(title);
-    auto *sends = new QFormLayout;
+    auto *sends = new QVBoxLayout;
     v->addLayout(sends);
-    std::vector<std::pair<QLabel *, Patch>> states;
-    std::vector<Endpoint> outputs = midiPorts(false);
-    for (const Endpoint &e : audioPorts(false)) outputs.push_back(e);
-    // An audio output it is patched on that is not on this machine now
-    for (const Patch &p : d->patches)
-        if (const Endpoint *e = m_context.devices.endpoint(p.endpoint); e && p.direction == Direction::Out) {
-            bool listed = false;
-            for (const Endpoint &o : outputs) listed = listed || (o.kind == e->kind && o.key() == e->key());
-            if (!listed) outputs.push_back(*e);
-        }
-    for (const Endpoint &e : outputs) {
-        const bool midi = e.kind == Kind::Midi;
-        const quint64 eid = ports::find(m_context.devices, e);
-        Patch patch;
-        patch.endpoint = eid;
-        patch.direction = Direction::Out;
-        bool on = false;
-        for (const Patch &p : d->patches)
-            if (eid && p.direction == Direction::Out && p.endpoint == eid) { patch = p; on = true; }
-        auto *box = new QCheckBox((midi ? tr("MTC · %1") : tr("LTC · %1")).arg(ports::describe(m_context.devices, e)));
-        box->setChecked(on);
-        if (ports::missing(m_context.devices, e)) absent::mark(box);
-        auto *channel = new QSpinBox;
-        channel->setRange(1, 64);
-        channel->setPrefix(tr("channel "));
-        channel->setValue(patch.channel);
-        channel->setVisible(!midi);
+    // One line for each kind of timecode: what it is sent to, summed up on the button that opens the outputs to switch on, and how it goes
+    struct OutputsRow {
+        Kind kind;
+        QLabel *dot, *state;
+        QPushButton *button;
+    };
+    auto rows = std::make_shared<std::vector<OutputsRow>>();
+    const auto same = [](const Endpoint &a, const Endpoint &b) { return a.kind == b.kind && a.key() == b.key(); };
+    for (const Kind kind : {Kind::Midi, Kind::Audio}) {
+        auto *line = new QHBoxLayout;
+        auto *dot = new QLabel(QStringLiteral("●"));
+        auto *type = new QLabel(kind == Kind::Midi ? tr("MTC") : tr("LTC"));
+        QFont kf = type->font();
+        kf.setBold(true);
+        type->setFont(kf);
+        type->setMinimumWidth(40);
+        type->setToolTip(kind == Kind::Midi ? tr("MIDI Time Code, on MIDI ports") : tr("Linear Time Code, on a channel of audio outputs"));
+        auto *button = new QPushButton;
+        button->setObjectName(kind == Kind::Midi ? QStringLiteral("outputsMtc") : QStringLiteral("outputsLtc"));
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        button->setStyleSheet(QStringLiteral("text-align:left;"));
         auto *state = new QLabel;
-        auto *row = new QHBoxLayout;
-        row->addWidget(channel);
-        row->addWidget(state, 1);
-        sends->addRow(box, row);
-        if (on) states.push_back({state, patch});
-        connect(box, &QCheckBox::toggled, page, [this, id, e, channel](bool checked) { setOutput(id, e, checked, channel->value()); });
-        connect(channel, &QSpinBox::editingFinished, page, [this, id, e, box, channel, was = patch.channel] {
-            if (box->isChecked() && channel->value() != was) setOutput(id, e, true, channel->value());
+        state->setStyleSheet(QStringLiteral("color:#888;"));
+        line->addWidget(dot);
+        line->addWidget(type);
+        line->addWidget(button, 1);
+        line->addWidget(state);
+        sends->addLayout(line);
+        rows->push_back({kind, dot, state, button});
+        // The outputs of this kind: those of the machine, and those it is patched on that are not there now. Built when it opens, from what is
+        connect(button, &QPushButton::clicked, page, [this, id, kind, button, same] {
+            std::vector<Endpoint> outputs = kind == Kind::Midi ? midiPorts(false) : audioPorts(false);
+            const Device *dev = m_context.devices.find(id);
+            if (!dev) return;
+            for (const Patch &p : dev->patches)
+                if (const Endpoint *e = m_context.devices.endpoint(p.endpoint); e && p.direction == Direction::Out && e->kind == kind) {
+                    bool listed = false;
+                    for (const Endpoint &o : outputs) listed = listed || same(o, *e);
+                    if (!listed) outputs.push_back(*e);
+                }
+            auto *popup = new QFrame(button, Qt::Popup);
+            popup->setObjectName(QStringLiteral("outputsPopup"));
+            popup->setAttribute(Qt::WA_DeleteOnClose);
+            popup->setFrameShape(QFrame::StyledPanel);
+            auto *column = new QVBoxLayout(popup);
+            if (outputs.empty()) column->addWidget(new QLabel(tr("No output on this machine")));
+            for (const Endpoint &o : outputs) {
+                const quint64 eid = ports::find(m_context.devices, o);
+                Patch patch;
+                bool on = false;
+                for (const Patch &p : dev->patches)
+                    if (eid && p.direction == Direction::Out && p.endpoint == eid) { patch = p; on = true; }
+                auto *row = new QHBoxLayout;
+                auto *box = new QCheckBox(ports::describe(m_context.devices, o) + (ports::missing(m_context.devices, o) ? tr(" (not here)") : QString()));
+                box->setObjectName(QStringLiteral("outputBox"));
+                box->setChecked(on);
+                if (ports::missing(m_context.devices, o)) absent::mark(box);
+                row->addWidget(box, 1);
+                QSpinBox *channel = nullptr;
+                if (kind == Kind::Audio) {
+                    channel = new QSpinBox;
+                    channel->setObjectName(QStringLiteral("outputChannel"));
+                    channel->setRange(1, 64);
+                    channel->setPrefix(tr("Channel "));
+                    channel->setValue(on ? patch.channel : 1);
+                    row->addWidget(channel);
+                }
+                column->addLayout(row);
+                connect(box, &QCheckBox::toggled, popup, [this, id, o, channel](bool checked) { setOutput(id, o, checked, channel ? channel->value() : 1); });
+                if (channel)
+                    connect(channel, &QSpinBox::editingFinished, popup, [this, id, o, box, channel, was = patch.channel] {
+                        if (box->isChecked() && channel->value() != was) setOutput(id, o, true, channel->value());
+                    });
+            }
+            popup->adjustSize();
+            popup->move(button->mapToGlobal(QPoint(0, button->height())));
+            popup->show();
         });
     }
+    // The summary, the dot and the state follow what is connected, whoever changed it (an undo too)
+    const auto follow = [this, id, rows, same] {
+        const Device *dev = m_context.devices.find(id);
+        for (const OutputsRow &row : *rows) {
+            QStringList names;
+            bool gone = false;
+            QString state;
+            if (dev)
+                for (const Patch &p : dev->patches)
+                    if (const Endpoint *e = m_context.devices.endpoint(p.endpoint); e && p.direction == Direction::Out && e->kind == row.kind) {
+                        const bool missing = ports::missing(m_context.devices, *e);
+                        gone = gone || missing;
+                        names << ports::describe(m_context.devices, *e) + (missing ? tr(" (not here)") : QString());
+                        if (state.isEmpty()) state = m_timecodes.status(id, p);
+                    }
+            row.button->setText((names.isEmpty() ? tr("Off") : names.join(QStringLiteral(", "))) + QStringLiteral("  ▾"));
+            row.dot->setStyleSheet(QStringLiteral("color:%1;").arg(names.isEmpty() ? QStringLiteral("#777") : gone ? QStringLiteral("#e0625c") : QStringLiteral("#4cc38a")));
+            row.state->setText(state);
+        }
+    };
+    follow();
     QLabel *extraState = nullptr;
     if (m_timecodes.extra().make) {
         auto *box = new QCheckBox(m_timecodes.extra().label);
         box->setChecked(m_timecodes.settings(id).extra);
         extraState = new QLabel;
-        sends->addRow(box, extraState);
+        auto *extraRow = new QHBoxLayout;
+        extraRow->addWidget(box);
+        extraRow->addWidget(extraState, 1);
+        sends->addLayout(extraRow);
         connect(box, &QCheckBox::toggled, page, [this, id](bool on) {
             auto s = m_timecodes.settings(id);
             s.extra = on;
@@ -311,10 +379,10 @@ QWidget *TimecodePage::inspect(quint64 id)
     }
 
     auto *beat = new QTimer(page);
-    connect(beat, &QTimer::timeout, page, [this, id, clock, states, listening, extraState] {
+    connect(beat, &QTimer::timeout, page, [this, id, clock, follow, listening, extraState] {
         clock->setText(m_timecodes.text(id));
         if (listening) listening->setText(m_timecodes.listening(id));
-        for (const auto &[label, patch] : states) label->setText(m_timecodes.status(id, patch));
+        follow();
         if (extraState) extraState->setText(m_timecodes.extraStatus(id));
     });
     beat->start(40);

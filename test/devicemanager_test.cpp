@@ -21,6 +21,8 @@
 #include <QElapsedTimer>
 #include <QNetworkDatagram>
 #include <QPushButton>
+#include <QSpinBox>
+#include <QLabel>
 #include <QToolButton>
 #include <QUdpSocket>
 #include <cstdio>
@@ -93,6 +95,37 @@ static void timecodes()
     page.setOutput(id, ports::virtualMidi(QStringLiteral("DmTest Midi")), true);
     page.setOutput(id, ports::audio(QStringLiteral("No such output")), true, 2);
     CHECK(clocks.midiRoutes() == 1 && clocks.audioRoutes() == 1);
+    // One line for each kind of timecode: the outputs it is sent to summed up on its button
+    page.select(id);
+    pump([] { return false; }, 120); // the lines follow what is connected on the page's beat
+    {
+        auto *mtc = page.findChild<QPushButton *>(QStringLiteral("outputsMtc"));
+        auto *ltc = page.findChild<QPushButton *>(QStringLiteral("outputsLtc"));
+        CHECK(mtc && ltc);
+        if (mtc && ltc) {
+            CHECK(mtc->text().contains(QStringLiteral("DmTest Midi")) && ltc->text().contains(QStringLiteral("No such output")));
+            // Opened, the outputs are switched on and off in place, and the popup stays while they are
+            ltc->click();
+            QWidget *popup = nullptr;
+            for (QWidget *w : QApplication::topLevelWidgets())
+                if (w->objectName() == QStringLiteral("outputsPopup") && w->isVisible()) popup = w;
+            CHECK(popup);
+            if (popup) {
+                QCheckBox *box = nullptr;
+                for (QCheckBox *b : popup->findChildren<QCheckBox *>(QStringLiteral("outputBox")))
+                    if (b->text().contains(QStringLiteral("No such output"))) box = b;
+                CHECK(box && box->isChecked());
+                if (!box) return;
+                box->setChecked(false);
+                pump([] { return false; }, 120);
+                CHECK(clocks.audioRoutes() == 0 && popup->isVisible() && ltc->text().startsWith(QStringLiteral("Off")));
+                box->setChecked(true);
+                pump([] { return false; }, 120);
+                CHECK(clocks.audioRoutes() == 1 && popup->isVisible());
+                popup->close();
+            }
+        }
+    }
     context.router.setMuted(Kind::Midi, true);
     CHECK(clocks.midiRoutes() == 0 && clocks.audioRoutes() == 1);
     context.router.setMuted(Kind::Audio, true);
