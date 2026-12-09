@@ -5,7 +5,7 @@
 // Muting Timecode stops everything; muting MIDI or Audio stops what goes through them.
 #pragma once
 #include "AudioTap.h"
-#include "../Context.h"
+#include <pxs/devicemanager/Context.h>
 
 #include <pxs/Midi.h>
 #include <pxs/TimecodeOutputs.h>
@@ -19,7 +19,7 @@
 #include <mutex>
 #include <optional>
 
-namespace devman {
+namespace pxs::devicemanager {
 
 // A clock read by the outputs from their own threads
 class TcClock
@@ -118,4 +118,4 @@ private:
     int m_midiRoutes = 0, m_audioRoutes = 0;
 };
 
-} // namespace devman
+} // namespace pxs::devicemanager

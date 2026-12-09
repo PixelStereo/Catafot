@@ -1,6 +1,6 @@
 // The pages that need audio: Timecode and Audio.
 #pragma once
-#include "../ListPage.h"
+#include <pxs/devicemanager/ListPage.h>
 #include "Timecodes.h"
 
 #include <QMediaDevices>
@@ -8,7 +8,7 @@
 #include <set>
 #include <vector>
 
-namespace devman {
+namespace pxs::devicemanager {
 
 class TimecodePage : public ListPage
 {
@@ -56,4 +56,4 @@ private:
     QMediaDevices m_media;
 };
 
-} // namespace devman
+} // namespace pxs::devicemanager

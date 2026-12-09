@@ -7,8 +7,8 @@
 // through the router of the device manager. The name and the kind of each device aimed at are kept with the tracks: one that is gone is
 // still named, and its tracks are given to another one in one go.
 #pragma once
-#include "Absent.h"
-#include "Context.h"
+#include <pxs/devicemanager/Absent.h>
+#include <pxs/devicemanager/Context.h>
 #include "Messages.h"
 
 #include <AnimPlayer.h>
@@ -90,7 +90,7 @@ public:
     std::function<void()> dmxDone;
     std::function<void(int universe, int channel)> dmxRelease;
 
-    explicit Timeline(devman::Context &context) : m_context(context), m_dev(context.devices), m_host(this), m_sink(this)
+    explicit Timeline(pxs::devicemanager::Context &context) : m_context(context), m_dev(context.devices), m_host(this), m_sink(this)
     {
         m_anim.id = 1;
         m_anim.name = QStringLiteral("Timeline");
@@ -312,7 +312,7 @@ private:
         const auto problem = [this](const QString &why) { m_problem->setText(why); return false; };
         const auto target = std::make_pair(holder, path);
         // A partial send (one output of several) is said, and counts as sent
-        const auto sent = [this, target](const devman::Router::Result &r) {
+        const auto sent = [this, target](const pxs::devicemanager::Router::Result &r) {
             m_problem->setText(r.problem);
             if (r.sent > 0) m_failed.erase(target);
             else m_failed[target] = m_uptime.elapsed();
@@ -324,7 +324,7 @@ private:
         int universe = 0, channel = 0;
         if (!holder) {
             if (!timelinepath::parseDmx(path, &universe, &channel)) return problem(tr("%1: not a DMX channel").arg(path));
-            if (m_context.router.muted(devman::Kind::Dmx)) return problem(tr("DMX is muted"));
+            if (m_context.router.muted(pxs::devicemanager::Kind::Dmx)) return problem(tr("DMX is muted"));
             const int level = std::clamp(int(std::lround(value)), 0, 255);
             if (!event && m_last.count({holder, path}) && m_last[{holder, path}] == level) return false;
             m_last[{holder, path}] = level;
@@ -337,7 +337,7 @@ private:
             const auto target = targetOf(holder);
             return problem(tr("%1: %2 is gone").arg(path, target ? targetText(*target) : tr("its device")));
         }
-        if (d->kind == devman::Kind::Osc) {
+        if (d->kind == pxs::devicemanager::Kind::Osc) {
             if (!event && m_lastReal.count({holder, path}) && m_lastReal[{holder, path}] == value) return false;
             if (!sent(m_context.router.sendOsc(holder, path, value))) return false;
             m_lastReal[{holder, path}] = value; // only what left: a host found later gets the value
@@ -361,7 +361,7 @@ private:
             });
         return true;
     }
-    devman::Router::Result sendMidi(quint64 device, const QString &line, int channel, double value)
+    pxs::devicemanager::Router::Result sendMidi(quint64 device, const QString &line, int channel, double value)
     {
         QString error;
         const auto messages = midiMessages(line, {channel}, value, &error);
@@ -437,7 +437,7 @@ private:
             if (m_port->findData(qulonglong(holder)) < 0) {
                 const auto target = m_tl->targetOf(holder);
                 m_port->addItem(target ? tr("%1 (gone)").arg(targetText(*target)) : tr("(a device that is gone)"), qulonglong(holder));
-                devman::absent::mark(m_port, m_port->count() - 1);
+                pxs::devicemanager::absent::mark(m_port, m_port->count() - 1);
             }
             m_port->setCurrentIndex(m_port->findData(qulonglong(holder)));
             const auto kind = kindOf(holder);
@@ -465,7 +465,7 @@ private:
         {
             m_port = new QComboBox;
             m_port->setToolTip(tr("What the track sends to: a MIDI or an OSC device of the Device Manager, or the DMX"));
-            devman::absent::follow(m_port);
+            pxs::devicemanager::absent::follow(m_port);
             g->addWidget(m_port, g->rowCount(), 0, 1, 4);
             m_pages = new QStackedWidget;
             auto *midi = new QWidget;
@@ -648,7 +648,7 @@ private:
     friend class View;
     friend class Row;
 
-    devman::Context &m_context;
+    pxs::devicemanager::Context &m_context;
     pxs::devices::Devices &m_dev;
     Host m_host;
     Sink m_sink;

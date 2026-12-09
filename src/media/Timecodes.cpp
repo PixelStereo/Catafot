@@ -7,7 +7,7 @@
 #include <set>
 #include <vector>
 
-namespace devman {
+namespace pxs::devicemanager {
 
 void TcClock::follow()
 {
@@ -383,4 +383,4 @@ void Timecodes::openInput(Clock &t, const pxs::core::device::Device &d)
     }
 }
 
-} // namespace devman
+} // namespace pxs::devicemanager

@@ -1,5 +1,5 @@
 #include "MediaPages.h"
-#include "Absent.h"
+#include <pxs/devicemanager/Absent.h>
 
 #include "AudioGen.h"
 
@@ -28,7 +28,7 @@
 #include <string>
 #include <algorithm>
 
-namespace devman {
+namespace pxs::devicemanager {
 
 // ---- Timecode
 
@@ -527,4 +527,4 @@ QWidget *AudioPage::inspect(quint64 eid)
     return page;
 }
 
-} // namespace devman
+} // namespace pxs::devicemanager

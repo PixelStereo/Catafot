@@ -12,7 +12,7 @@
 #include <cstring>
 #include <random>
 
-namespace devman::audiogen {
+namespace pxs::devicemanager::audiogen {
 enum class Signal { White, Pink, Tone, Beep };
 enum class Channels { Both, Left, Right };
 
@@ -158,4 +158,4 @@ private:
     QAudioSink *m_sink = nullptr;
     Stream *m_stream = nullptr;
 };
-} // namespace devman::audiogen
+} // namespace pxs::devicemanager::audiogen

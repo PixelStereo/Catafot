@@ -12,20 +12,11 @@ set(PXS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(PXS_CORE_BUILD_RTMIDI ON CACHE BOOL "" FORCE) # the MIDI ports (CoreMIDI, WinMM, ALSA)
 add_subdirectory(third_party/pxs-qt EXCLUDE_FROM_ALL)
 
-# The device manager, with nothing of Synop: what a host needs (its devices, its DMX sender) it gives. In two libraries, so that one without
-# audio needs neither Qt Multimedia nor miniaudio
-add_library(devicemanager STATIC src/devicemanager/Ports.cpp src/devicemanager/History.cpp src/devicemanager/Router.cpp
-  src/devicemanager/Connections.cpp src/devicemanager/ListPage.cpp src/devicemanager/Pages.cpp
-  src/devicemanager/OscQueryView.cpp src/devicemanager/Manager.cpp src/devicemanager/DmxPage.cpp src/devicemanager/DmxOutputs.cpp src/devicemanager/DmxInputs.cpp)
-set_target_properties(devicemanager PROPERTIES AUTOMOC ON)
-target_include_directories(devicemanager PUBLIC src/devicemanager)
-target_link_libraries(devicemanager PUBLIC pxs::devices pxs::oscclient pxs::remoteview pxs::midi pxs::controls pxs::dmxout pxs::dmxoutview pxs::dmxnet pxs::dmxview pxs::theme pxs::widgets Qt6::Widgets Qt6::Network)
-
 # miniaudio (single header): the audio outputs of the LTC, with their channels
-add_library(devicemanager_media STATIC src/devicemanager/media/Timecodes.cpp src/devicemanager/media/MediaPages.cpp src/devicemanager/media/Miniaudio.cpp)
+add_library(devicemanager_media STATIC src/media/Timecodes.cpp src/media/MediaPages.cpp src/media/Miniaudio.cpp)
 set_target_properties(devicemanager_media PROPERTIES AUTOMOC ON)
-target_include_directories(devicemanager_media PUBLIC src/devicemanager/media PRIVATE third_party/miniaudio)
-target_link_libraries(devicemanager_media PUBLIC devicemanager pxs::timecode Qt6::Multimedia PRIVATE ${CMAKE_DL_LIBS})
+target_include_directories(devicemanager_media PUBLIC src/media PRIVATE third_party/miniaudio)
+target_link_libraries(devicemanager_media PUBLIC pxs::devicemanager pxs::timecode Qt6::Multimedia PRIVATE ${CMAKE_DL_LIBS})
 
 # The Log panel of NyxMap (the events of OSC and MIDI, merged when repeated, shown ten times a second at most)
 # The icon: the .icns in the bundle's Resources, the .ico in the Windows executable

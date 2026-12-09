@@ -10,7 +10,7 @@
 #include <functional>
 #include <vector>
 
-namespace devman {
+namespace pxs::devicemanager {
 
 class AudioTap : public QObject
 {
@@ -65,4 +65,4 @@ private:
     std::function<void(const float *, size_t)> m_cb;
 };
 
-} // namespace devman
+} // namespace pxs::devicemanager

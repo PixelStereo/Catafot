@@ -1,8 +1,8 @@
 // The Timeline page: the timelines of the project in the column on the left (each with its length and its tracks, a dot when it plays), and
 // the selected one on the right, with its tracks under it. Each is a Timeline (Timeline.h) of its own, with its own transport.
 #pragma once
-#include "RowList.h"
-#include "SideFrame.h"
+#include <pxs/devicemanager/RowList.h>
+#include <pxs/devicemanager/SideFrame.h>
 #include "Timeline.h"
 
 #include <QJsonArray>
@@ -26,7 +26,7 @@ public:
     std::function<void()> dmxDone;
     std::function<void(int universe, int channel)> dmxRelease;
 
-    explicit Timelines(devman::Context &context) : m_context(context)
+    explicit Timelines(pxs::devicemanager::Context &context) : m_context(context)
     {
         auto *right = new QWidget;
         auto *v = new QVBoxLayout(right);
@@ -49,8 +49,8 @@ public:
         v->addWidget(m_none);
         v->addStretch(0);
 
-        auto *column = devman::sideFrame(this, right);
-        m_list = new devman::rows::List(tr("No timeline yet.\nPress + to make one: tracks of MIDI, OSC or DMX over time."));
+        auto *column = pxs::devicemanager::sideFrame(this, right);
+        m_list = new pxs::devicemanager::rows::List(tr("No timeline yet.\nPress + to make one: tracks of MIDI, OSC or DMX over time."));
         m_list->setObjectName(QStringLiteral("timelines"));
         auto *add = new QPushButton(QStringLiteral("+"));
         add->setObjectName(QStringLiteral("add"));
@@ -198,15 +198,15 @@ private:
             const Timeline *t = m_items[size_t(i)];
             QListWidgetItem *item = m_list->item(i);
             item->setText(t->name());
-            item->setData(devman::rows::Online, t->animation().state == AnimState::Playing);
-            item->setData(devman::rows::Subtitle,
+            item->setData(pxs::devicemanager::rows::Online, t->animation().state == AnimState::Playing);
+            item->setData(pxs::devicemanager::rows::Subtitle,
                           tr("%1 · %n track(s)", nullptr, t->trackCount()).arg(QLocale().toString(t->animation().duration, 'f', 2) + QStringLiteral(" s")));
         }
         if (row >= 0 && row < count()) m_list->setCurrentRow(row);
         if (!m_name->hasFocus() && current()) m_name->setText(current()->name());
     }
 
-    devman::Context &m_context;
+    pxs::devicemanager::Context &m_context;
     std::vector<Timeline *> m_items;
     QListWidget *m_list = nullptr;
     QStackedWidget *m_stack = nullptr;
