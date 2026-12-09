@@ -1,5 +1,7 @@
 #include "Manager.h"
 
+#include "ProtocolColor.h"
+
 #include <pxs/Midi.h>
 
 #include <QAction>
@@ -83,7 +85,7 @@ int Manager::addPage(Page page)
     m_stack->addWidget(holder);
     m_pages.push_back({std::move(page), holder});
     std::vector<IconRail::Item> items;
-    for (const Entry &e : m_pages) items.push_back({e.page.name, e.page.icon, e.page.kind.has_value(), e.page.tip});
+    for (const Entry &e : m_pages) items.push_back({e.page.name, e.page.icon, e.page.kind.has_value(), e.page.tip, e.page.kind ? protocolColor(*e.page.kind) : QColor()});
     m_rail->setItems(items);
     applyMute();
     return int(m_pages.size()) - 1;

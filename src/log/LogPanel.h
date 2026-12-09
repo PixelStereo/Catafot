@@ -20,10 +20,12 @@ class LogPanel final : public QWidget
     Q_OBJECT
 public:
     explicit LogPanel(QWidget *parent = nullptr, EventLog *log = nullptr);
+    QWidget *side() const { return m_side; } // the channels shown, Clear and what the ring says: for the column beside the table
     void refresh();                                                   // what the ring holds now (the timer does)
 
 private:
     EventLog *m_log;
+    QWidget *m_side = nullptr;
     LogModel *m_model = nullptr;
     QTableView *m_view = nullptr;
     QLabel *m_status = nullptr;

@@ -1,5 +1,7 @@
 #include "LogPanel.h"
 
+#include <pxs/Theme.h>
+
 #include <QDateTime>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -12,26 +14,33 @@
 
 LogPanel::LogPanel(QWidget *parent, EventLog *log) : QWidget(parent), m_log(log ? log : &EventLog::instance())
 {
+    // The table fills the page; what filters it, and what it says of itself, is the column beside it (side())
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(6, 6, 6, 6);
-    auto *filters = new QHBoxLayout;
+    layout->setContentsMargins(0, 0, 0, 0);
+    m_side = new QWidget(this);
+    auto *filters = new QVBoxLayout(m_side);
+    filters->setContentsMargins(0, 0, 0, 0);
     for (int c = 0; c < EventLog::ChannelCount; ++c) {
         const QString channel = EventLog::channelName(c);
-        auto *button = new QToolButton(this);
+        auto *button = new QToolButton(m_side);
         button->setText(channel);
         button->setCheckable(true);
         button->setChecked(m_log->wants(c));
+        button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        // A channel shown is lit in its colour
+        button->setStyleSheet(QStringLiteral("QToolButton:checked { background:%1; color:%2; border-color:%1; }")
+                                  .arg(LogModel::channelColor(c).name(), pxs::current().dark.name()));
         button->setToolTip(QStringLiteral("Show or hide %1 events (hidden: not even recorded)").arg(channel));
         connect(button, &QToolButton::toggled, this, [this, c](bool on) { m_log->setWanted(c, on); });
         m_filters.insert(channel, button);
         filters->addWidget(button);
     }
-    auto *clear = new QPushButton(QStringLiteral("Clear"), this);
+    auto *clear = new QPushButton(QStringLiteral("Clear"), m_side);
     filters->addWidget(clear);
-    filters->addStretch(1);
-    m_status = new QLabel(this);
+    m_status = new QLabel(m_side);
+    m_status->setWordWrap(true);
     filters->addWidget(m_status);
-    layout->addLayout(filters);
 
     m_model = new LogModel(this);
     m_view = new QTableView(this);

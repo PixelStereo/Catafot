@@ -40,7 +40,7 @@ public:
     void removeCurrent();
 
 protected:
-    ListPage(Context &context, const QString &emptyHint, QWidget *parent = nullptr);
+    ListPage(Context &context, Kind kind, const QString &emptyHint, QWidget *parent = nullptr);
     void showEvent(QShowEvent *event) override;
 
     virtual std::vector<Row> list() const = 0;

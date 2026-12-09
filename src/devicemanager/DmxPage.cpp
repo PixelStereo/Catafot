@@ -1,5 +1,7 @@
 #include "DmxPage.h"
 
+#include "SideFrame.h"
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QHBoxLayout>
@@ -38,18 +40,19 @@ bool numbered(QList<pxs::dmx::Output> &list)
 
 DmxPage::DmxPage(Context &context, pxs::dmx::Sender &sender) : m_context(context), m_sender(sender)
 {
-    auto *outer = new QVBoxLayout(this);
-    outer->setContentsMargins(0, 0, 0, 0);
+    // As every page of the manager: the outputs in the column on the left, the selected one and what the network says on the right
     auto *page = new QSplitter(Qt::Vertical);
-    outer->addWidget(page);
-    m_panel = new pxs::dmx::OutputsPanel;
+    m_panel = new DmxOutputs(this);
     m_panel->setDefaultSourceName(context.appName);
     m_panel->setStateSource([this](quint64 id) { return m_sender.state(id); });
+    sideFrame(this, page)->addWidget(m_panel->side());
     auto *scroll = new QScrollArea;
+    scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidgetResizable(true);
-    scroll->setWidget(m_panel);
+    scroll->setWidget(m_panel->form());
     auto *bottom = new QWidget;
     auto *v = new QVBoxLayout(bottom);
+    v->setContentsMargins(0, 0, 0, 0);
     // What is heard: the interface, the protocol and the universe, as the network numbers them (Art-Net from 0, sACN from 1)
     auto *bar = new QHBoxLayout;
     m_iface = new QComboBox;
@@ -82,7 +85,7 @@ DmxPage::DmxPage(Context &context, pxs::dmx::Sender &sender) : m_context(context
     v->addWidget(m_diag);
     page->addWidget(scroll);
     page->addWidget(bottom);
-    page->setSizes({240, 460});
+    page->setSizes({300, 400});
 
     m_context.devices.setDmxSender(&m_sender);
     m_context.devices.setDmxStateSource([this](quint64 id) { return m_sender.state(id); });
@@ -114,7 +117,7 @@ DmxPage::DmxPage(Context &context, pxs::dmx::Sender &sender) : m_context(context
         submit();
         show_();
     });
-    connect(m_panel, &pxs::dmx::OutputsPanel::outputsChanged, this, [this](const QList<pxs::dmx::Output> &list) {
+    connect(m_panel, &DmxOutputs::outputsChanged, this, [this](const QList<pxs::dmx::Output> &list) {
         if (m_setting) return;
         const QList<pxs::dmx::Output> before = m_outputs;
         m_outputs = list;

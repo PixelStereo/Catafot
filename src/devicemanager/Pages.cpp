@@ -69,7 +69,7 @@ QVBoxLayout *column(QWidget *page)
 // ---- OSC
 
 OscPage::OscPage(Context &context)
-    : ListPage(context, tr("No OSC device yet.\nPress + to make one: it sends to this machine, change the address to reach another."))
+    : ListPage(context, Kind::Osc, tr("No OSC device yet.\nPress + to make one: it sends to this machine, change the address to reach another."))
 {
 }
 
@@ -127,7 +127,7 @@ QWidget *OscPage::inspect(quint64 id)
 // ---- MIDI
 
 MidiPage::MidiPage(Context &context)
-    : ListPage(context, tr("No MIDI device yet.\nPress + to make one on a port of this machine, or on the virtual port of %1.").arg(context.appName))
+    : ListPage(context, Kind::Midi, tr("No MIDI device yet.\nPress + to make one on a port of this machine, or on the virtual port of %1.").arg(context.appName))
 {
 }
 
@@ -192,7 +192,7 @@ QWidget *MidiPage::inspect(quint64 id)
 // ---- OSCQuery: a device is a server, one to one
 
 OscQueryPage::OscQueryPage(Context &context)
-    : ListPage(context, tr("No OSCQuery server found.\nThe ones of the network appear here as they announce themselves; + adds one by host:port."))
+    : ListPage(context, Kind::OscQuery, tr("No OSCQuery server found.\nThe ones of the network appear here as they announce themselves; + adds one by host:port."))
 {
     // Muted: the view and its connection to the server go
     connect(&context.router, &Router::muteChanged, this, [this] { refresh(); });

@@ -1,6 +1,8 @@
 #include "ListPage.h"
 
+#include "ProtocolColor.h"
 #include "RowList.h"
+#include "SideFrame.h"
 
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -15,13 +17,14 @@
 
 namespace devman {
 
-ListPage::ListPage(Context &context, const QString &emptyHint, QWidget *parent) : QWidget(parent), m_context(context)
+ListPage::ListPage(Context &context, Kind kind, const QString &emptyHint, QWidget *parent) : QWidget(parent), m_context(context)
 {
-    auto *h = new QHBoxLayout(this);
-    auto *left = new QWidget;
-    auto *lv = new QVBoxLayout(left);
-    lv->setContentsMargins(0, 0, 0, 0);
+    auto *holder = new QWidget;
+    m_inspector = new QVBoxLayout(holder);
+    m_inspector->setContentsMargins(0, 0, 0, 0);
+    auto *lv = sideFrame(this, holder);
     m_list = new rows::List(emptyHint);
+    m_list->setProperty("protocolColor", protocolColor(kind)); // the bar of each row
     auto *add = new QPushButton(QStringLiteral("+"));
     add->setObjectName(QStringLiteral("add"));
     m_remove = new QPushButton(QStringLiteral("−"));
@@ -32,12 +35,6 @@ ListPage::ListPage(Context &context, const QString &emptyHint, QWidget *parent) 
     buttons->addWidget(m_remove);
     lv->addWidget(m_list, 1);
     lv->addLayout(buttons);
-    left->setFixedWidth(230);
-    auto *holder = new QWidget;
-    m_inspector = new QVBoxLayout(holder);
-    m_inspector->setContentsMargins(0, 0, 0, 0);
-    h->addWidget(left);
-    h->addWidget(holder, 1);
 
     connect(add, &QPushButton::clicked, this, [this] { this->add(); });
     connect(m_remove, &QPushButton::clicked, this, [this] { removeCurrent(); });

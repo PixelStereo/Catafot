@@ -1,8 +1,24 @@
 #include "LogModel.h"
 
+#include <pxs/Theme.h>
+
+#include <QColor>
 #include <QDateTime>
 #include <algorithm>
 #include <cstddef>
+
+// The colour of a channel: its protocol's, as the rail and the lists have it
+QColor LogModel::channelColor(int channel)
+{
+    const pxs::Palette p = pxs::current();
+    switch (channel) {
+    case EventLog::OscIn: case EventLog::OscOut: return p.osc;
+    case EventLog::MidiIn: case EventLog::MidiOut: return p.midi;
+    case EventLog::DmxIn: return p.dmx;
+    case EventLog::TimecodeIn: return p.timecode;
+    default: return p.muted;
+    }
+}
 
 QVariant LogModel::data(const QModelIndex &index, int role) const
 {
@@ -16,6 +32,7 @@ QVariant LogModel::data(const QModelIndex &index, int role) const
         default: return {};
         }
     }
+    if (role == Qt::ForegroundRole && index.column() == 1) return channelColor(e.channel);
     return {};
 }
 

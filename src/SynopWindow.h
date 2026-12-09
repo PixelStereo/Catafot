@@ -3,11 +3,12 @@
 #pragma once
 #include "Common.h"
 #include "LogPanel.h"
+#include "SideFrame.h"
 #include "Messages.h"
 #include "MidiMonitor.h"
 #include "NdiAtc.h"
 #include "OscListener.h"
-#include "Timeline.h"
+#include "Timelines.h"
 
 #include "DmxPage.h"
 #include "Manager.h"
@@ -75,7 +76,8 @@ public:
     devman::Manager &manager() { return *m_manager; }
     devman::Timecodes &timecodes() { return m_timecodes; }
     devman::DmxPage &dmx() { return *m_dmx; }
-    Timeline &timeline() { return *m_timeline; }
+    Timelines &timelines() { return *m_timelines; }
+    Timeline &timeline() { return *m_timelines->current(); } // the one selected
     OscListener &oscInput() { return m_oscIn; }
 
     QJsonObject toJson() const
@@ -83,7 +85,7 @@ public:
         QJsonArray outputs;
         for (const auto &o : m_dmx->outputs()) outputs.append(o.toJson());
         return QJsonObject{{"registry", m_context.devices.toJson()}, {"dmx_outputs", outputs}, {"timecodes", m_timecodes.toJson()},
-                           {"timeline", m_timeline->toJson()},
+                           {"timelines", m_timelines->toJson()},
                            {"osc_input", QJsonObject{{"on", m_oscIn.enabled()}, {"port", m_oscPort->value()}}}};
     }
     // What was kept: no step to undo
@@ -95,8 +97,8 @@ public:
         m_dmx->setOutputs(outputs);
         m_timecodes.fromJson(o.value("timecodes").toObject()); // before the devices: a clock made finds its settings
         m_context.devices.fromJson(o.value("registry").toObject());
-        m_timeline->fromJson(o.value("timeline").toObject());
-        m_timelineKnown = m_timeline->toJson();
+        m_timelines->fromJson(o);
+        m_timelineKnown = m_timelines->toJson();
         const QJsonObject in = o.value("osc_input").toObject();
         m_oscPort->setValue(in.value("port").toInt(8000));
         if (in.value("on").toBool()) m_oscIn.enable(quint16(m_oscPort->value()));
@@ -214,40 +216,40 @@ private:
                                 return false;
                             }});
         m_manager->addPage({tr("Timeline"), tr("MIDI, OSC and DMX over time: keys or a wave on each track"), icons::timeline, timelinePage(), std::nullopt,
-                            QString(), [this] { return m_timeline->trackCount(); }, {}});
+                            QString(), [this] { return m_timelines->count(); }, {}});
         m_manager->addPage({tr("Log"), tr("Everything that is sent and heard"), icons::log, logPage(), std::nullopt, QString(), {}, {}});
     }
 
     QWidget *timelinePage()
     {
-        m_timeline = new Timeline(m_context);
-        m_timelineKnown = m_timeline->toJson();
+        m_timelines = new Timelines(m_context);
+        m_timelineKnown = m_timelines->toJson();
         // The DMX channels of the tracks are a layer over the grid's own, all sent once a step
-        m_timeline->dmx = [this](int u, int channel, int value) { m_dmx->play(u, channel, value); };
-        m_timeline->dmxRelease = [this](int u, int channel) { m_dmx->release(u, channel); };
-        m_timeline->dmxDone = [this] { m_dmx->flush(); };
-        m_timeline->changed = [this] {
-            const QJsonObject after = m_timeline->toJson();
+        m_timelines->dmx = [this](int u, int channel, int value) { m_dmx->play(u, channel, value); };
+        m_timelines->dmxRelease = [this](int u, int channel) { m_dmx->release(u, channel); };
+        m_timelines->dmxDone = [this] { m_dmx->flush(); };
+        m_timelines->changed = [this] {
+            const QJsonArray after = m_timelines->toJson();
             if (!m_context.history.restoring() && after != m_timelineKnown) {
-                const auto put = [this](const QJsonObject &saved) {
-                    m_timeline->fromJson(saved);
-                    m_timelineKnown = m_timeline->toJson();
+                const auto put = [this](const QJsonArray &saved) {
+                    m_timelines->setAll(saved);
+                    m_timelineKnown = m_timelines->toJson();
                 };
-                m_context.history.step(tr("Edit Timeline"), [put, before = m_timelineKnown] { put(before); }, [put, after] { put(after); });
+                m_context.history.step(tr("Edit Timelines"), [put, before = m_timelineKnown] { put(before); }, [put, after] { put(after); });
             }
             m_timelineKnown = after;
             if (changed) changed();
         };
-        return m_timeline;
+        return m_timelines;
     }
 
     QWidget *logPage()
     {
         auto *page = new QWidget;
-        auto *v = new QVBoxLayout(page);
-        v->setContentsMargins(0, 0, 0, 0);
-        auto *bar = new QHBoxLayout;
-        bar->setContentsMargins(8, 6, 8, 0);
+        auto *log = new LogPanel;
+        auto *column = devman::sideFrame(page, log);
+        column->addWidget(log->side());
+        column->addSpacing(14);
         m_oscOn = new QCheckBox(tr("Listen to OSC on UDP port"));
         m_oscOn->setToolTip(tr("Every OSC message that arrives on this port is a line of the Log (OSC IN): its sender, its address and its typed arguments"));
         m_oscPort = new QSpinBox;
@@ -255,11 +257,11 @@ private:
         m_oscPort->setValue(8000);
         m_oscPort->setToolTip(tr("0: any free port"));
         m_oscStatus = new QLabel;
-        bar->addWidget(m_oscOn);
-        bar->addWidget(m_oscPort);
-        bar->addWidget(m_oscStatus, 1);
-        v->addLayout(bar);
-        v->addWidget(new LogPanel, 1);
+        m_oscStatus->setWordWrap(true);
+        column->addWidget(m_oscOn);
+        column->addWidget(m_oscPort);
+        column->addWidget(m_oscStatus);
+        column->addStretch(1);
         const auto apply = [this] {
             if (m_oscOn->isChecked()) m_oscIn.enable(quint16(m_oscPort->value()));
             else m_oscIn.stop();
@@ -294,8 +296,8 @@ private:
     MidiMonitor m_midiIn;
     devman::Manager *m_manager = nullptr;
     devman::DmxPage *m_dmx = nullptr;
-    Timeline *m_timeline = nullptr;
-    QJsonObject m_timelineKnown;
+    Timelines *m_timelines = nullptr;
+    QJsonArray m_timelineKnown;
     QCheckBox *m_oscOn = nullptr;
     QSpinBox *m_oscPort = nullptr;
     QLabel *m_oscStatus = nullptr;

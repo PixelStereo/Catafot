@@ -33,7 +33,7 @@ namespace devman {
 // ---- Timecode
 
 TimecodePage::TimecodePage(Context &context, Timecodes &timecodes)
-    : ListPage(context, tr("No timecode yet.\nPress + to make a clock, or to read one from MIDI (MTC) or audio (LTC).")), m_timecodes(timecodes)
+    : ListPage(context, Kind::Timecode, tr("No timecode yet.\nPress + to make a clock, or to read one from MIDI (MTC) or audio (LTC).")), m_timecodes(timecodes)
 {
     connect(&context.router, &Router::muteChanged, this, [this] { refresh(); });
 }
@@ -324,7 +324,7 @@ QWidget *TimecodePage::inspect(quint64 id)
 // ---- Audio: the rows are ports
 
 AudioPage::AudioPage(Context &context)
-    : ListPage(context, tr("No audio device yet.\nPress + to choose one of this machine: its level shows, and a timecode can be sent on it."))
+    : ListPage(context, Kind::Audio, tr("No audio device yet.\nPress + to choose one of this machine: its level shows, and a timecode can be sent on it."))
 {
     connect(&context.router, &Router::muteChanged, this, [this] { refresh(); });
     connect(&m_media, &QMediaDevices::audioInputsChanged, this, [this] { refresh(); });
