@@ -1,7 +1,7 @@
 // Synop's window: the pages together, what is kept in its file, the timeline and what the Log hears. The device manager has its own test
 // (devicemanager_test.cpp). Offscreen: QT_QPA_PLATFORM=offscreen.
 #include "SynopWindow.h"
-#include "media/AudioGen.h"
+#include <pxs/devicemanager/AudioGen.h>
 
 #include <Interactions.h>
 #include <OscCodec.h>
@@ -38,7 +38,7 @@ int main(int argc, char **argv)
     window.resize(1100, 700);
     window.show();
     using pxs::devices::Kind;
-    devman::Manager &manager = window.manager();
+    pxs::devicemanager::Manager &manager = window.manager();
     QUndoStack &undo = window.context().history.stack();
     CHECK(manager.pageCount() == 8 && manager.rail().count() == 8);
 
@@ -144,7 +144,7 @@ int main(int argc, char **argv)
         const quint64 gone = window.timeline().animation().tracks.front().layer;
         const QString name = devices.nameOf(gone);
         const Kind kind = devices.find(gone)->kind;
-        window.context().history.edit(QStringLiteral("Remove"), [&] { devman::ports::removeDevice(devices, gone); });
+        window.context().history.edit(QStringLiteral("Remove"), [&] { pxs::devicemanager::ports::removeDevice(devices, gone); });
         const auto bar = [](SynopWindow &w) { return w.findChild<QWidget *>(QStringLiteral("relinkBar")); };
         CHECK(!bar(window)->isHidden());
         CHECK(bar(window)->findChild<QLabel *>()->text().contains(name));
@@ -275,7 +275,7 @@ int main(int argc, char **argv)
 
     // The test signals: levels, the tone's pitch, the beep's gaps, the channels asked
     {
-        using namespace devman::audiogen;
+        using namespace pxs::devicemanager::audiogen;
         Source src(48000);
         src.gain = 1;
         const auto rms = [&](Signal sig, int n) {

@@ -3,18 +3,18 @@
 #pragma once
 #include "Common.h"
 #include "LogPanel.h"
-#include "SideFrame.h"
+#include <pxs/devicemanager/SideFrame.h>
 #include "Messages.h"
 #include "MidiMonitor.h"
 #include "NdiAtc.h"
 #include "OscListener.h"
 #include "Timelines.h"
 
-#include "DmxPage.h"
-#include "Manager.h"
-#include "Pages.h"
-#include "RailIcons.h"
-#include "MediaPages.h"
+#include <pxs/devicemanager/DmxPage.h>
+#include <pxs/devicemanager/Manager.h>
+#include <pxs/devicemanager/Pages.h>
+#include <pxs/devicemanager/RailIcons.h>
+#include <pxs/devicemanager/MediaPages.h>
 
 #include <QApplication>
 #include <QCheckBox>
@@ -47,35 +47,35 @@ public:
         wireLog();
         auto *layout = new QHBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
-        m_manager = new devman::Manager(m_context);
+        m_manager = new pxs::devicemanager::Manager(m_context);
         layout->addWidget(m_manager);
         addPages(sender);
         m_manager->showPage(1);
         qApp->installEventFilter(this);
 
-        connect(&m_context.router, &devman::Router::muteChanged, this, [this] {
-            m_midiIn.setActive(!m_context.router.muted(devman::Kind::Midi));
-            m_oscIn.setActive(!m_context.router.muted(devman::Kind::Osc));
+        connect(&m_context.router, &pxs::devicemanager::Router::muteChanged, this, [this] {
+            m_midiIn.setActive(!m_context.router.muted(pxs::devicemanager::Kind::Midi));
+            m_oscIn.setActive(!m_context.router.muted(pxs::devicemanager::Kind::Osc));
         });
         // What comes in on the port an OSC device receives from (MIDI inputs are all in the Log already)
         connect(&devices, &pxs::devices::Devices::received, this, [this](quint64 id, const QString &path, double value) {
             const auto *d = m_context.devices.find(id);
-            if (!d || d->kind != devman::Kind::Osc || m_context.router.muted(devman::Kind::Osc)) return;
-            logEvent(EventLog::OscIn, [&] { return QStringLiteral("%1 %2 = %3").arg(devman::qs(d->name), path).arg(value); });
+            if (!d || d->kind != pxs::devicemanager::Kind::Osc || m_context.router.muted(pxs::devicemanager::Kind::Osc)) return;
+            logEvent(EventLog::OscIn, [&] { return QStringLiteral("%1 %2 = %3").arg(pxs::devicemanager::qs(d->name), path).arg(value); });
         });
         const auto save = [this] { if (changed) changed(); };
         connect(&devices, &pxs::devices::Devices::changed, this, save);
-        connect(&m_context.history, &devman::History::changed, this, save);
-        connect(&m_timecodes, &devman::Timecodes::changed, this, save);
+        connect(&m_context.history, &pxs::devicemanager::History::changed, this, save);
+        connect(&m_timecodes, &pxs::devicemanager::Timecodes::changed, this, save);
     }
 
     // The pages go first: they use what is held here, which would be gone before the children of a widget are
     ~SynopWindow() override { delete m_manager; }
 
-    devman::Context &context() { return m_context; }
-    devman::Manager &manager() { return *m_manager; }
-    devman::Timecodes &timecodes() { return m_timecodes; }
-    devman::DmxPage &dmx() { return *m_dmx; }
+    pxs::devicemanager::Context &context() { return m_context; }
+    pxs::devicemanager::Manager &manager() { return *m_manager; }
+    pxs::devicemanager::Timecodes &timecodes() { return m_timecodes; }
+    pxs::devicemanager::DmxPage &dmx() { return *m_dmx; }
     Timelines &timelines() { return *m_timelines; }
     Timeline &timeline() { return *m_timelines->current(); } // the one selected
     OscListener &oscInput() { return m_oscIn; }
@@ -98,7 +98,7 @@ public:
         for (const auto &v : o.value("dmx_outputs").toArray()) outputs.append(pxs::dmx::Output::fromJson(v.toObject()));
         m_dmx->setOutputs(outputs);
         const QJsonArray ins = o.value("dmx_inputs").toArray();
-        m_dmx->setInputs({devman::DmxInput::fromJson(ins.at(0).toObject(), false), devman::DmxInput::fromJson(ins.at(1).toObject(), true)});
+        m_dmx->setInputs({pxs::devicemanager::DmxInput::fromJson(ins.at(0).toObject(), false), pxs::devicemanager::DmxInput::fromJson(ins.at(1).toObject(), true)});
         m_timecodes.fromJson(o.value("timecodes").toObject()); // before the devices: a clock made finds its settings
         m_context.devices.fromJson(o.value("registry").toObject());
         m_timelines->fromJson(o);
@@ -128,23 +128,23 @@ protected:
     }
 
 private:
-    static devman::TimecodeExtra ndiOutput()
+    static pxs::devicemanager::TimecodeExtra ndiOutput()
     {
-        struct Output : devman::TimecodeOutput {
+        struct Output : pxs::devicemanager::TimecodeOutput {
             Output(const QString &name, NdiAtc::Reading read) : atc(name, std::move(read)) {}
             QString status() const override { return atc.status(); }
             NdiAtc atc;
         };
         return {QStringLiteral("ATC · NDI"), [](const QString &name, std::function<TcReading()> read) {
-                    return std::unique_ptr<devman::TimecodeOutput>(new Output(name, std::move(read)));
+                    return std::unique_ptr<pxs::devicemanager::TimecodeOutput>(new Output(name, std::move(read)));
                 }};
     }
 
     void wireLog()
     {
         const auto json = [](const QJsonArray &v) { return QString::fromUtf8(QJsonDocument(v).toJson(QJsonDocument::Compact)); };
-        m_context.router.sentOsc = [](const devman::Endpoint &to, const QString &path, double value) {
-            logEvent(EventLog::OscOut, [&] { return QStringLiteral("%1:%2 %3 = %4").arg(devman::qs(to.host)).arg(to.port).arg(path).arg(value); });
+        m_context.router.sentOsc = [](const pxs::devicemanager::Endpoint &to, const QString &path, double value) {
+            logEvent(EventLog::OscOut, [&] { return QStringLiteral("%1:%2 %3 = %4").arg(pxs::devicemanager::qs(to.host)).arg(to.port).arg(path).arg(value); });
         };
         m_context.router.sentMidi = [](const QString &port, const std::vector<uint8_t> &m) {
             logEvent(EventLog::MidiOut, [&] { return port + QStringLiteral(" · ") + midiText(m.data(), m.size()); });
@@ -162,8 +162,8 @@ private:
 
     void addPages(pxs::dmx::Sender &sender)
     {
-        using devman::Kind;
-        namespace icons = devman::railicons;
+        using pxs::devicemanager::Kind;
+        namespace icons = pxs::devicemanager::railicons;
         auto &devices = m_context.devices;
         const auto count = [&devices](Kind kind) {
             return [&devices, kind] {
@@ -183,13 +183,13 @@ private:
                 return false;
             };
         };
-        m_manager->addPage({tr("OSC"), tr("Receivers to send messages to"), icons::osc, new devman::OscPage(m_context), Kind::Osc,
+        m_manager->addPage({tr("OSC"), tr("Receivers to send messages to"), icons::osc, new pxs::devicemanager::OscPage(m_context), Kind::Osc,
                             tr("Nothing is sent to an OSC device, and the Log does not listen."), count(Kind::Osc), online(Kind::Osc)});
-        m_manager->addPage({tr("OSCQuery"), tr("Servers found on the network, their values and controls"), icons::oscquery, new devman::OscQueryPage(m_context),
+        m_manager->addPage({tr("OSCQuery"), tr("Servers found on the network, their values and controls"), icons::oscquery, new pxs::devicemanager::OscQueryPage(m_context),
                             Kind::OscQuery, tr("The trees of the servers are not shown, and nothing is written to them."), count(Kind::OscQuery), online(Kind::OscQuery)});
-        m_manager->addPage({tr("MIDI"), tr("Devices, the ports they are on, and what comes in"), icons::midi, new devman::MidiPage(m_context), Kind::Midi,
+        m_manager->addPage({tr("MIDI"), tr("Devices, the ports they are on, and what comes in"), icons::midi, new pxs::devicemanager::MidiPage(m_context), Kind::Midi,
                             tr("Nothing is sent to MIDI (MTC included), and no input is heard. The ports stay declared."), count(Kind::Midi), online(Kind::Midi)});
-        m_dmx = new devman::DmxPage(m_context, sender);
+        m_dmx = new pxs::devicemanager::DmxPage(m_context, sender);
         m_dmx->heard = [](const QString &line) { logEvent(EventLog::DmxIn, [&] { return line; }); };
         m_manager->addPage({tr("DMX"), tr("Art-Net and sACN outputs, and the network monitor"), icons::dmx, m_dmx, Kind::Dmx,
                             tr("No DMX is sent (the outputs stop, as when they are switched off) and the network is not heard."),
@@ -200,14 +200,14 @@ private:
                                 return false;
                             }});
         m_manager->addPage({tr("Timecode"), tr("Clocks, read from MIDI or audio and sent as MTC, LTC and ATC"), icons::timecode,
-                            new devman::TimecodePage(m_context, m_timecodes), Kind::Timecode,
+                            new pxs::devicemanager::TimecodePage(m_context, m_timecodes), Kind::Timecode,
                             tr("No timecode is read or sent (MTC, LTC and NDI stop). The clocks and their settings are kept."), count(Kind::Timecode),
                             [this] {
                                 for (const auto *d : m_context.devices.all())
                                     if (d->kind == Kind::Timecode && m_timecodes.online(d->id)) return true;
                                 return false;
                             }});
-        m_manager->addPage({tr("Audio"), tr("The audio devices of the machine and their level"), icons::audio, new devman::AudioPage(m_context), Kind::Audio,
+        m_manager->addPage({tr("Audio"), tr("The audio devices of the machine and their level"), icons::audio, new pxs::devicemanager::AudioPage(m_context), Kind::Audio,
                             tr("No input is listened to, no test signal is played, and no LTC is read or sent."),
                             [&devices] {
                                 int n = 0;
@@ -251,7 +251,7 @@ private:
     {
         auto *page = new QWidget;
         auto *log = new LogPanel;
-        auto *column = devman::sideFrame(page, log);
+        auto *column = pxs::devicemanager::sideFrame(page, log);
         column->addWidget(log->side());
         column->addSpacing(14);
         m_oscOn = new QCheckBox(tr("Listen to OSC on UDP port"));
@@ -284,7 +284,7 @@ private:
         m_oscOn->setChecked(m_oscIn.enabled());
         QString text;
         if (!m_oscIn.enabled()) text = tr("Not listening");
-        else if (m_context.router.muted(devman::Kind::Osc)) text = tr("OSC is muted");
+        else if (m_context.router.muted(pxs::devicemanager::Kind::Osc)) text = tr("OSC is muted");
         else if (!m_oscIn.error().isEmpty()) text = tr("Cannot listen: %1").arg(m_oscIn.error());
         else text = tr("Listening on port %1 · %2 messages").arg(m_oscIn.port()).arg(m_oscIn.received());
         m_oscStatus->setText(text);
@@ -294,12 +294,12 @@ private:
         }
     }
 
-    devman::Context m_context;
-    devman::Timecodes m_timecodes;
+    pxs::devicemanager::Context m_context;
+    pxs::devicemanager::Timecodes m_timecodes;
     OscListener m_oscIn;
     MidiMonitor m_midiIn;
-    devman::Manager *m_manager = nullptr;
-    devman::DmxPage *m_dmx = nullptr;
+    pxs::devicemanager::Manager *m_manager = nullptr;
+    pxs::devicemanager::DmxPage *m_dmx = nullptr;
     Timelines *m_timelines = nullptr;
     QJsonArray m_timelineKnown;
     QCheckBox *m_oscOn = nullptr;

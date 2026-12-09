@@ -4,7 +4,7 @@
 No release to download yet.
 <!-- release-downloads:end -->
 
-**What the network, the MIDI ports and the DMX universes of this machine are saying, in one window.** An example application of [pxs-qt](https://github.com/PixelStereo/pxs-qt): the device manager in `src/devicemanager/`, with timelines and a log of its own. Every page has the same frame: what there is in a column of 230 px on the left, the selected one on the right.
+**What the network, the MIDI ports and the DMX universes of this machine are saying, in one window.** An example application of [pxs-qt](https://github.com/PixelStereo/pxs-qt): the device manager of pxs-qt (`pxs::devicemanager`), with timelines and a log of its own. Every page has the same frame: what there is in a column of 230 px on the left, the selected one on the right.
 
 A rail of kinds, each with a list on the left and the page of the selected row on the right. A row is a **device**; where it is connected is on its page, under **Sends to** and **Receives from**, as many lines as wanted. Ports are never made or removed by hand: choosing an address or a port makes it, and one nothing uses goes. Changing a line moves that device only; when others are still on the port it left, one button takes them along. What is sent to a device reaches every port it sends to. A MIDI port or an audio device that is not on the machine is shown as *not here*, by its name, and another one can be chosen. Alt-click on the rail mutes a kind: nothing of it is sent or heard.
 
@@ -29,8 +29,7 @@ Qt 6.4 or newer with Qt Multimedia, and Qt WebSockets for devices that push thei
 
 ## Structure
 
-- `src/devicemanager/` (library `devicemanager`): the device manager, with nothing of Synop in it. The host gives its `pxs::devices::Devices` and its DMX sender, adds the pages it wants, and hears what is sent through hooks.
-- `src/devicemanager/media/` (library `devicemanager_media`): timecode and audio, which need Qt Multimedia and miniaudio.
+- Timecode and audio pages: `pxs::devicemanager_media` of pxs-qt (Qt Multimedia, miniaudio).
 - `src/`: Synop itself: the window that puts the pages together, the timeline, the log, the NDI timecode.
 
 ## Test
@@ -39,7 +38,7 @@ Qt 6.4 or newer with Qt Multimedia, and Qt WebSockets for devices that push thei
 cmake -S . -B build -DSYNOP_BUILD_TESTS=ON && cmake --build build && ctest --test-dir build --output-on-failure
 ```
 
-`devicemanager`: the device manager on its own, driven offscreen (connections, several outputs over UDP, muting, timecode, audio page, the controls of an OSCQuery server). `manager`: Synop's window, its file, the timeline and the log. `project`: the file of what is made by hand (atomic write, version, a damaged file put aside). All run on Linux in the CI.
+`manager`: Synop's window, its file, the timeline and the log. `project`: the file of what is made by hand (atomic write, version, a damaged file put aside). All run on Linux in the CI.
 
 ## Install
 
