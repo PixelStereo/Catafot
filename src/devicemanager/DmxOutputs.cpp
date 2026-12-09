@@ -166,7 +166,10 @@ DmxOutputs::DmxOutputs(QObject *parent) : QObject(parent)
         refreshForm();
         if (any) emit outputsChanged(m_outputs, QStringLiteral("DMX Outputs Off"), {});
     });
-    connect(m_list, &QListWidget::currentRowChanged, this, [this] { refreshForm(); });
+    connect(m_list, &QListWidget::currentRowChanged, this, [this](int row) {
+        refreshForm();
+        emit selectionChanged(row);
+    });
     connect(m_enabled, &QCheckBox::toggled, this, [this](bool on) {
         edit(QStringLiteral("Edit DMX Output"), {}, [on](Output &o) { o.enabled = on; });
     });
@@ -233,8 +236,22 @@ void DmxOutputs::setOutputs(const QList<Output> &outputs)
     const int row = selectedRow();
     m_outputs = outputs;
     refreshList();
-    if (!m_outputs.isEmpty()) m_list->setCurrentRow(std::clamp(row, 0, int(m_outputs.size()) - 1));
+    if (!m_outputs.isEmpty() && row >= 0) m_list->setCurrentRow(std::clamp(row, 0, int(m_outputs.size()) - 1));
     refreshForm();
+}
+
+void DmxOutputs::clearSelection()
+{
+    const QSignalBlocker block(m_list);
+    m_list->setCurrentRow(-1);
+    m_list->clearSelection();
+    refreshForm();
+}
+
+int DmxOutputs::selectedProtocol() const
+{
+    const int row = selectedRow();
+    return row < 0 || row >= m_outputs.size() ? -1 : m_outputs[row].protocol == Protocol::Sacn ? 1 : 0;
 }
 
 void DmxOutputs::edit(const QString &what, const QString &field, const std::function<void(Output &)> &change)

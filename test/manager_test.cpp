@@ -62,6 +62,26 @@ int main(int argc, char **argv)
         CHECK(n == 1 && undo.index() == steps + 1);
     }
 
+    // The two DMX inputs: always there, kept with the project, and an edit is a step
+    {
+        undo.clear();
+        auto in = window.dmx().inputs();
+        CHECK(in.size() == 2 && !in[0].sacn && in[1].sacn && in[0].enabled && in[1].enabled);
+        CHECK((in[1].universeSet() == QSet<int>{1}));
+        in[1].universes = QStringLiteral("2-4, 9, x");
+        in[1].mode = pxs::dmx::MergeMode::LTP;
+        in[1].enabled = false;
+        window.dmx().setInputs(in);
+        CHECK(!undo.canUndo()); // loaded: no step
+        CHECK((window.dmx().inputs()[1].universeSet() == QSet<int>{2, 3, 4, 9}));
+        const QJsonObject saved = window.toJson();
+        CHECK(saved.value("dmx_inputs").toArray().size() == 2);
+        window.dmx().setInputs({in[0], in[0]}); // a second Art-Net one is made the sACN one: still two, in that order
+        CHECK(window.dmx().inputs()[1].sacn);
+        window.fromJson(saved);
+        CHECK(window.dmx().inputs()[1].mode == pxs::dmx::MergeMode::LTP && !window.dmx().inputs()[1].enabled);
+    }
+
     // The DMX outputs and the timeline are steps too; what is loaded is not
     {
         undo.clear();

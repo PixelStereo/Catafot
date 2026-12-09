@@ -16,7 +16,7 @@ add_subdirectory(third_party/pxs-qt EXCLUDE_FROM_ALL)
 # audio needs neither Qt Multimedia nor miniaudio
 add_library(devicemanager STATIC src/devicemanager/Ports.cpp src/devicemanager/History.cpp src/devicemanager/Router.cpp
   src/devicemanager/Connections.cpp src/devicemanager/ListPage.cpp src/devicemanager/Pages.cpp
-  src/devicemanager/OscQueryView.cpp src/devicemanager/Manager.cpp src/devicemanager/DmxPage.cpp src/devicemanager/DmxOutputs.cpp)
+  src/devicemanager/OscQueryView.cpp src/devicemanager/Manager.cpp src/devicemanager/DmxPage.cpp src/devicemanager/DmxOutputs.cpp src/devicemanager/DmxInputs.cpp)
 set_target_properties(devicemanager PROPERTIES AUTOMOC ON)
 target_include_directories(devicemanager PUBLIC src/devicemanager)
 target_link_libraries(devicemanager PUBLIC pxs::devices pxs::oscclient pxs::remoteview pxs::midi pxs::controls pxs::dmxout pxs::dmxoutview pxs::dmxnet pxs::dmxview pxs::theme pxs::widgets Qt6::Widgets Qt6::Network)
