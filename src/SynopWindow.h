@@ -14,7 +14,7 @@
 #include <pxs/devicemanager/Manager.h>
 #include <pxs/devicemanager/Pages.h>
 #include <pxs/devicemanager/RailIcons.h>
-#include "MediaPages.h"
+#include <pxs/devicemanager/MediaPages.h>
 
 #include <QApplication>
 #include <QCheckBox>

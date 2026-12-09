@@ -29,7 +29,7 @@ Qt 6.4 or newer with Qt Multimedia, and Qt WebSockets for devices that push thei
 
 ## Structure
 
-- `src/media/` (library `devicemanager_media`): the pages of the device manager that Synop adds to the ones of pxs-qt: timecode and audio, which need Qt Multimedia and miniaudio.
+- Timecode and audio pages: `pxs::devicemanager_media` of pxs-qt (Qt Multimedia, miniaudio).
 - `src/`: Synop itself: the window that puts the pages together, the timeline, the log, the NDI timecode.
 
 ## Test
@@ -38,7 +38,7 @@ Qt 6.4 or newer with Qt Multimedia, and Qt WebSockets for devices that push thei
 cmake -S . -B build -DSYNOP_BUILD_TESTS=ON && cmake --build build && ctest --test-dir build --output-on-failure
 ```
 
-`devicemanager`: the timecode and audio pages, driven offscreen (the manager itself is tested in pxs-qt). `manager`: Synop's window, its file, the timeline and the log. `project`: the file of what is made by hand (atomic write, version, a damaged file put aside). All run on Linux in the CI.
+`manager`: Synop's window, its file, the timeline and the log. `project`: the file of what is made by hand (atomic write, version, a damaged file put aside). All run on Linux in the CI.
 
 ## Install
 

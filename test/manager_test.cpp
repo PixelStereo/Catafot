@@ -1,7 +1,7 @@
 // Synop's window: the pages together, what is kept in its file, the timeline and what the Log hears. The device manager has its own test
 // (devicemanager_test.cpp). Offscreen: QT_QPA_PLATFORM=offscreen.
 #include "SynopWindow.h"
-#include "media/AudioGen.h"
+#include <pxs/devicemanager/AudioGen.h>
 
 #include <Interactions.h>
 #include <OscCodec.h>
