@@ -24,6 +24,14 @@ public:
             painter->setBrush(option.palette.color(QPalette::Midlight));
             painter->drawRoundedRect(r, 6, 6);
         }
+        // The protocol's colour: a bar on the left of the row, full on the selected one
+        if (const QColor tint = option.widget ? option.widget->property("protocolColor").value<QColor>() : QColor(); tint.isValid()) {
+            QColor bar = tint;
+            bar.setAlphaF(option.state & QStyle::State_Selected ? 1.0 : 0.55);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(bar);
+            painter->drawRoundedRect(QRectF(r.left(), r.top() + 6, 3, r.height() - 12), 1.5, 1.5);
+        }
         const bool online = index.data(Online).toBool();
         const QColor ok = pxs::current().ok; // the green the other lists of the family use for a device that is up
         painter->setPen(online ? QPen(ok, 2) : QPen(option.palette.color(QPalette::PlaceholderText), 1.5));

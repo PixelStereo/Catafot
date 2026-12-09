@@ -29,6 +29,7 @@ public:
         Icon icon;
         bool switchable = false; // an Alt-click can switch it off
         QString tip;             // beyond the name, a line about what it does
+        QColor color;            // what tells it from the others (its icon, the tab's bar); none: the accent
     };
     std::function<void(int)> picked;                      // a click or an arrow: show it
     std::function<void(int)> switchRequested;             // Alt-click on one that is switchable
@@ -61,6 +62,7 @@ public:
     bool off(int i) const { return valid(i) && m_state[size_t(i)].off; }
     void setBadge(int i, int badge) { if (valid(i) && m_state[size_t(i)].badge != badge) { m_state[size_t(i)].badge = badge; update(); } }
     void setActive(int i, bool active) { if (valid(i) && m_state[size_t(i)].active != active) { m_state[size_t(i)].active = active; update(); } }
+    QColor accent(int i, const pxs::Palette &pal) const { return m_items[size_t(i)].color.isValid() ? m_items[size_t(i)].color : pal.link; }
     QSize sizeHint() const override { return QSize(kWidth, int(m_items.size()) * kStep + 2 * kMargin); }
 
 protected:
@@ -89,7 +91,7 @@ protected:
                 p.setPen(Qt::NoPen);
                 p.setBrush(pal.window);
                 p.drawPath(path);
-                p.setBrush(pal.link);
+                p.setBrush(accent(i, pal));
                 p.drawRoundedRect(QRectF(r.left() + 1.5, r.top() + 12, 2.5, r.height() - 24), 1.2, 1.2);
             } else if (hover) {
                 p.setPen(Qt::NoPen);
@@ -99,7 +101,10 @@ protected:
             QColor ink = current ? pal.text : hover ? pal.text : pal.muted;
             if (s.off) ink = pal.placeholder;
             const QRectF box(r.center().x() - 10, r.top() + 9, 20, 20);
-            p.setPen(QPen(current && !s.off ? pal.link : ink, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            // At rest the icon already leans to its colour, so that the pages are told apart without being opened
+            const QColor tint = accent(i, pal);
+            const QColor leaning = QColor::fromRgbF(ink.redF() * 0.45 + tint.redF() * 0.55, ink.greenF() * 0.45 + tint.greenF() * 0.55, ink.blueF() * 0.45 + tint.blueF() * 0.55);
+            p.setPen(QPen(s.off ? ink : current ? tint : leaning, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             p.setBrush(Qt::NoBrush);
             if (m_items[size_t(i)].icon) m_items[size_t(i)].icon(p, box);
             QFont f = font();

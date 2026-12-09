@@ -3,6 +3,7 @@
 #include "SynopWindow.h"
 #include "media/AudioGen.h"
 
+#include <Interactions.h>
 #include <OscCodec.h>
 
 #include <QComboBox>
@@ -66,7 +67,7 @@ int main(int argc, char **argv)
         undo.clear();
         manager.showPage(3);
         QCoreApplication::processEvents();
-        clickShown(QStringLiteral("+ Output"));
+        clickShown(QStringLiteral("+")); // as every page of the manager
         CHECK(window.dmx().outputs().size() == 1 && undo.canUndo());
         undo.undo();
         CHECK(window.dmx().outputs().size() == 0);
@@ -74,7 +75,13 @@ int main(int argc, char **argv)
         CHECK(window.dmx().outputs().size() == 1);
         manager.showPage(6);
         QCoreApplication::processEvents();
-        CHECK(window.timeline().trackCount() == 0);
+        CHECK(window.timelines().count() == 0);
+        clickShown(QStringLiteral("+")); // a timeline, as a device is made on the other pages
+        CHECK(window.timelines().count() == 1 && window.timeline().trackCount() == 0);
+        undo.undo();
+        CHECK(window.timelines().count() == 0);
+        undo.redo();
+        CHECK(window.timelines().count() == 1);
         clickShown(QStringLiteral("+ Track"));
         CHECK(window.timeline().trackCount() == 1);
         // It aims at a device, not at a port
@@ -94,6 +101,22 @@ int main(int argc, char **argv)
         other.fromJson(saved);
         CHECK(other.toJson() == saved);
         CHECK(!other.context().history.stack().canUndo());
+    }
+
+    // A project saved when there was one timeline, under "timeline", opens with it; and many keep their order
+    {
+        pxs::devices::Devices otherDevices(QStringLiteral("SynopTest"));
+        pxs::dmx::Sender otherSender;
+        SynopWindow other(otherDevices, otherSender);
+        const QString kept = window.timeline().name();
+        other.fromJson(QJsonObject{{"timeline", window.timeline().toJson()}});
+        CHECK(other.timelines().count() == 1 && other.timelines().at(0)->name() == kept && other.timelines().at(0)->trackCount() == window.timeline().trackCount());
+        other.timelines().addOne();
+        CHECK(other.timelines().count() == 2 && other.timelines().at(1)->name() != kept);
+        const QJsonObject two = other.toJson();
+        SynopWindow again(otherDevices, otherSender);
+        again.fromJson(two);
+        CHECK(again.timelines().count() == 2 && again.toJson() == two);
     }
 
     // A device the timeline aims at is removed: it is still named, also after a reload, and its tracks go to another one in one step
@@ -155,6 +178,21 @@ int main(int argc, char **argv)
         other.fromJson(saved);
         CHECK(other.toJson() == saved);
         CHECK(tl.animation().tracks[0].param == QLatin1String("dmx/2/5"));
+    }
+    // A track's filters are run on what it sends: the ramp through a remap that turns 0..255 over ends at 0, not at 255
+    {
+        Timeline tl(window.context());
+        std::map<std::pair<int, int>, int> sent;
+        tl.dmx = [&](int u, int c, int v) { sent[{u, c}] = v; };
+        const QJsonObject track{{"holder", 0}, {"path", QStringLiteral("dmx/2/6")}, {"name", QStringLiteral("inverted")},
+                                {"keys", QJsonArray{QJsonArray{0.0, 0.0}, QJsonArray{0.2, 255.0}}},
+                                {"filters", Interaction::filtersToJson({InteractionStage::remap(0, 255, 255, 0)})}};
+        tl.fromJson(QJsonObject{{"timeline", QJsonObject{{"id", 1}, {"name", QStringLiteral("t")}, {"duration", 0.2}, {"loop", QStringLiteral("once")}, {"tracks", QJsonArray{track}}}}});
+        CHECK(!tl.animation().tracks.empty() && tl.animation().tracks[0].filters.size() == 1);
+        tl.transport(AnimAction::Play);
+        pump(600);
+        CHECK((sent.count({2, 6}) && sent[{2, 6}] == 0));
+        CHECK(tl.toJson().value("timeline").toObject().value("tracks").toArray().at(0).toObject().contains("filters"));
     }
     // What the grid and a timeline hold on DMX are two layers
     {

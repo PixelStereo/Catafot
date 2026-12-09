@@ -4,7 +4,7 @@
 No release to download yet.
 <!-- release-downloads:end -->
 
-**What the network, the MIDI ports and the DMX universes of this machine are saying, in one window.** An example application of [pxs-qt](https://github.com/PixelStereo/pxs-qt): the device manager in `src/devicemanager/`, with a timeline and a log of its own.
+**What the network, the MIDI ports and the DMX universes of this machine are saying, in one window.** An example application of [pxs-qt](https://github.com/PixelStereo/pxs-qt): the device manager in `src/devicemanager/`, with timelines and a log of its own. Every page has the same frame: what there is in a column of 230 px on the left, the selected one on the right.
 
 A rail of kinds, each with a list on the left and the page of the selected row on the right. A row is a **device**; where it is connected is on its page, under **Sends to** and **Receives from**, as many lines as wanted. Ports are never made or removed by hand: choosing an address or a port makes it, and one nothing uses goes. Changing a line moves that device only; when others are still on the port it left, one button takes them along. What is sent to a device reaches every port it sends to. A MIDI port or an audio device that is not on the machine is shown as *not here*, by its name, and another one can be chosen. Alt-click on the rail mutes a kind: nothing of it is sent or heard.
 
@@ -14,7 +14,7 @@ A rail of kinds, each with a list on the left and the page of the selected row o
 - **DMX:** the Art-Net and sACN outputs, and the 512-channel grid of a universe: monitor the network, click channels to send them.
 - **Timecode:** read from a MIDI port (MTC) or an audio input (LTC), or made here (rate, start, run); sent as MTC to MIDI ports, as LTC to a channel of audio outputs, and as ATC in an NDI source (needs the NDI Runtime).
 - **Audio:** a device of the machine, the level of its input and a test signal for its output.
-- **Timeline:** tracks with keys or a wave, aimed at a MIDI device (control change, pitch bend, pressure, program, note), an OSC device (a float at an address) or a DMX channel. A device removed stays named on its tracks, and one button gives them all to another.
+- **Timeline:** as many timelines as wanted (a list on the left, the selected one and its tracks on the right), each with tracks with keys or a wave, aimed at a MIDI device (control change, pitch bend, pressure, program, note), an OSC device (a float at an address) or a DMX channel. A device removed stays named on its tracks, and one button gives them all to another.
 - **Log:** what is sent and heard.
 
 What is made by hand is kept between launches, and each device made, connected, edited or removed, the settings of a timecode, the DMX outputs and the timeline, is one step to undo (Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z).

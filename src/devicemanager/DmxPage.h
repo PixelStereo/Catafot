@@ -6,7 +6,7 @@
 #include <pxs/ChannelGrid.h>
 #include <pxs/DmxNet.h>
 #include <pxs/DmxOut.h>
-#include <pxs/OutputsPanel.h>
+#include "DmxOutputs.h"
 
 #include <QBitArray>
 #include <QByteArray>
@@ -60,7 +60,7 @@ private:
     Context &m_context;
     pxs::dmx::Sender &m_sender;
     pxs::dmx::Monitor m_monitor;
-    pxs::dmx::OutputsPanel *m_panel;
+    DmxOutputs *m_panel;
     pxs::dmx::ChannelGrid *m_grid;
     QList<pxs::dmx::Output> m_outputs;
     std::map<int, Layer> m_hand, m_played;

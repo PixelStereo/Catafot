@@ -102,6 +102,7 @@ public:
         m_problem = new QLabel;
         m_problem->setWordWrap(true);
         v->addWidget(m_view, 1);
+        m_view->setFiltersInRows(true); // each track's filters under its lane: the editor of pxs-qt, as it is
         m_lost = new QWidget;
         m_lost->setObjectName(QStringLiteral("relinkBar"));
         auto *lost = new QHBoxLayout(m_lost);
@@ -186,6 +187,15 @@ public:
     }
     void transport(AnimAction action, double time = 0) { control(action, time); } // the buttons of the editor do the same
     int trackCount() const { return int(m_anim.tracks.size()); }
+    QString name() const { return m_anim.name; }
+    void setName(const QString &name)
+    {
+        if (name == m_anim.name) return;
+        m_anim.name = name;
+        m_view->reload();
+        if (changed) changed();
+    }
+    void stop() { stopAll(); } // it plays no more, and what it holds of the DMX is let go
     const Animation &animation() const { return m_anim; }
 
 private:
