@@ -1,51 +1,78 @@
-# Synop
+<p align="center">
+  <img src="packaging/synop.png" alt="Synop" width="128">
+</p>
+
+<h1 align="center">Synop</h1>
+
+<p align="center">
+  <strong>Everything your machine is saying on the network, MIDI and DMX — in one window.</strong><br>
+  OSC · OSCQuery · MIDI · DMX · Timecode · Audio · Timelines
+</p>
+
+<p align="center">
+  macOS · Windows · Linux · Raspberry Pi &nbsp;|&nbsp; AGPL-3.0
+</p>
 
 <!-- release-downloads:start -->
 No release to download yet.
 <!-- release-downloads:end -->
 
-**What the network, the MIDI ports and the DMX universes of this machine are saying, in one window.** An example application of [pxs-qt](https://github.com/PixelStereo/pxs-qt): the device manager of pxs-qt (`pxs::devicemanager`), with timelines and a log of its own. Every page has the same frame: what there is in a column of 230 px on the left, the selected one on the right.
+---
 
-A rail of kinds, each with a list on the left and the page of the selected row on the right. A row is a **device**; where it is connected is on its page, under **Sends to** and **Receives from**, as many lines as wanted. Ports are never made or removed by hand: choosing an address or a port makes it, and one nothing uses goes. Changing a line moves that device only; when others are still on the port it left, one button takes them along. What is sent to a device reaches every port it sends to. A MIDI port or an audio device that is not on the machine is shown as *not here*, by its name, and another one can be chosen. Alt-click on the rail mutes a kind: nothing of it is sent or heard.
+## Why Synop?
 
-- **OSC:** the addresses (`host:port`) a device sends to, the UDP ports it receives from, and a message to try them.
-- **OSCQuery:** the servers found by mDNS, or added by `host:port`; the tree with a search field and, in each row, the live widgets of the node for whatever type it has (`pxs::remoteview::NodeEditor`: slider, switch, menu, text, colour, XY pad, MIDI, binary data, time tag, one widget for each argument).
-- **MIDI:** the ports a device is on (of the machine, or virtual), and a control change to try them.
-- **DMX:** the Art-Net and sACN outputs, and the 512-channel grid of a universe: monitor the network, click channels to send them.
-- **Timecode:** read from a MIDI port (MTC) or an audio input (LTC), or made here (rate, start, run); sent as MTC to MIDI ports, as LTC to a channel of audio outputs, and as ATC in an NDI source (needs the NDI Runtime).
-- **Audio:** a device of the machine, the level of its input and a test signal for its output.
-- **Timeline:** as many timelines as wanted (a list on the left, the selected one and its tracks on the right), each with tracks with keys or a wave, aimed at a MIDI device (control change, pitch bend, pressure, program, note), an OSC device (a float at an address) or a DMX channel. A device removed stays named on its tracks, and one button gives them all to another.
-- **Log:** what is sent and heard.
+You have a lighting desk, a synth, a media server, a phone running TouchOSC, an Art-Net node that may or may not be alive. Something doesn't answer, and you don't know which side is silent.
 
-What is made by hand is kept between launches, and each device made, connected, edited or removed, the settings of a timecode, the DMX outputs and the timeline, is one step to undo (Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z).
+Synop sits in the middle. It **finds** what is out there, **lets you talk to it**, and **shows you what is said** — without a patch bay, a config file or a terminal.
 
-```sh
-git clone --recurse-submodules https://github.com/PixelStereo/Synop.git
-cd Synop
-./build.sh
-```
+## What you can do
 
-Qt 6.4 or newer with Qt Multimedia, and Qt WebSockets for devices that push their values. AGPL-3.0.
+### 🔌 One device, all its connections
+A **device** is the thing you care about; where it is connected is written on its page, under **Sends to** and **Receives from**, as many lines as you want. Pick an address or a port and it exists — nothing to create, nothing to clean up. Move a device to another port and, if friends were still on the old one, one button takes them along.
 
-## Structure
+### 📡 OSC
+Choose the addresses (`host:port`) a device sends to and the UDP ports it listens on. Fire a test message and see if it lands.
 
-- Timecode and audio pages: `pxs::devicemanager_media` of pxs-qt (Qt Multimedia, miniaudio).
-- `src/`: Synop itself: the window that puts the pages together, the timeline, the log, the NDI timecode.
+### 🔍 OSCQuery
+Servers appear on their own through mDNS, or add one by `host:port`. Browse the whole tree, search it, and play with **live widgets** that match each parameter: slider, switch, menu, text, colour picker, XY pad, MIDI, binary data, time tag — one widget per argument.
 
-## Test
+### 🎹 MIDI
+Hardware or virtual ports, sent to and received from. Send a control change to check the cable. A port that's unplugged stays visible as *not here*, and you can point to another one in a click.
 
-```sh
-cmake -S . -B build -DSYNOP_BUILD_TESTS=ON && cmake --build build && ctest --test-dir build --output-on-failure
-```
+### 💡 DMX
+Art-Net and sACN outputs, plus a **512-channel grid** for any universe: watch the network live, or click channels to send values.
 
-`manager`: Synop's window, its file, the timeline and the log. `project`: the file of what is made by hand (atomic write, version, a damaged file put aside). All run on Linux in the CI.
+### ⏱ Timecode
+Read it from MIDI (MTC) or an audio input (LTC), or generate it right here — rate, start, run. Send it out as **MTC** to MIDI ports, **LTC** to the channel of an audio output, or **ATC** inside an NDI source (needs the NDI Runtime).
+
+### 🔊 Audio
+See the level of any input, send a test signal to any output.
+
+### 🎞 Timelines
+As many as you need. Each has tracks of keys or waves aimed at a **MIDI** device (control change, pitch bend, pressure, program, note), an **OSC** device (a float at an address) or a **DMX** channel. Replace a missing device on all its tracks with one button.
+
+### 📜 Log
+Everything sent, everything heard, in one place.
+
+## Small things that matter
+
+- **Alt-click** a kind in the rail to mute it: nothing of it is sent or heard.
+- Everything you set up is **kept between launches**.
+- **Undo / redo** (<kbd>Ctrl/Cmd</kbd>+<kbd>Z</kbd>, <kbd>Shift</kbd>+<kbd>Ctrl/Cmd</kbd>+<kbd>Z</kbd>) for each device made, connected, edited or removed, timecode settings, DMX outputs and the timeline.
+- Every page has the same frame: the list in a 230 px column on the left, the selected item on the right. Learn one, know them all.
 
 ## Install
 
-- **macOS** (a zip for Apple Silicon, one for Intel): the application is signed ad hoc, not notarized. At the first launch, allow it in System Settings › Privacy & Security › Open Anyway. If macOS says it is damaged, and only for a file downloaded here: `xattr -dr com.apple.quarantine "/Applications/Synop <version>.app"`.
-- **Windows**: run the installer (not signed: More info › Run anyway).
-- **Linux and Raspberry Pi 4/5 (64-bit)**: `chmod +x Synop-linux-*.AppImage` and run it.
+- **macOS** (Apple Silicon and Intel zips): the app is signed ad hoc, not notarized. On first launch, allow it in *System Settings › Privacy & Security › Open Anyway*. If macOS says it is damaged (only for a file downloaded here):
+  ```sh
+  xattr -dr com.apple.quarantine "/Applications/Synop <version>.app"
+  ```
+- **Windows**: run the installer (not signed: *More info › Run anyway*).
+- **Linux and Raspberry Pi 4/5 (64-bit)**: make the AppImage executable and run it:
+  ```sh
+  chmod +x Synop-linux-*.AppImage
+  ```
 
-## Release
+## License
 
-Push a tag `vX.Y.Z`: the `Desktop builds` workflow builds, starts and publishes the files, and updates the links above.
+[AGPL-3.0](LICENSE) — a [Pixel Stereo](https://github.com/PixelStereo) project.
