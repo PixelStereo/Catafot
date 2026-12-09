@@ -150,6 +150,12 @@ void Connections::later()
     QTimer::singleShot(0, this, [this] { refresh(); });
 }
 
+// A line's widget is in the middle of its signal when it asks: it is deleted when the lines are made again, so what it asks for waits
+void Connections::defer(std::function<void()> action)
+{
+    QTimer::singleShot(0, this, std::move(action));
+}
+
 QString Connections::structure() const
 {
     QStringList parts;
@@ -175,12 +181,28 @@ QString Connections::structure() const
 void Connections::refresh()
 {
     if (!m_context.devices.find(m_device)) return;
+    if (m_building) { // opening a port can let the application's events run: a second set of lines, made inside the first, would be shown beside it
+        m_again = true;
+        return;
+    }
     if (structure() != m_structure) build();
     else updateStates();
 }
 
 void Connections::build()
 {
+    struct Building {
+        Connections &c;
+        explicit Building(Connections &connections) : c(connections) { c.m_building = true; }
+        ~Building()
+        {
+            c.m_building = false;
+            if (c.m_again) {
+                c.m_again = false;
+                c.later();
+            }
+        }
+    } building(*this);
     if (m_body) {
         // The one whose signal asked for this may be among them: silenced, hidden, and deleted later
         for (QObject *o : m_body->findChildren<QObject *>()) o->blockSignals(true);
@@ -194,7 +216,8 @@ void Connections::build()
     m_lines->addWidget(m_body);
     if (!m_context.devices.find(m_device)) return;
     const auto list = patches();
-    for (const Patch &p : list) buildLine(p);
+    const std::vector<Endpoint> choices = midiChoices(); // once: asking the machine for its ports is slow
+    for (const Patch &p : list) buildLine(p, choices);
     if (list.empty()) {
         auto *none = new QLabel(m_direction == Direction::Out ? tr("Nothing: what this device sends goes nowhere.") : tr("Nothing."));
         none->setEnabled(false);
@@ -217,7 +240,7 @@ void Connections::build()
             h->addWidget(move);
             h->addWidget(keep);
             v->addWidget(bar);
-            connect(move, &QPushButton::clicked, this, [this] { moveOthers(); });
+            connect(move, &QPushButton::clicked, this, [this] { defer([this] { moveOthers(); }); });
             connect(keep, &QPushButton::clicked, this, [this] { m_from = m_to = 0; later(); });
         }
     }
@@ -226,7 +249,7 @@ void Connections::build()
     updateStates();
 }
 
-void Connections::buildLine(const Patch &patch)
+void Connections::buildLine(const Patch &patch, const std::vector<Endpoint> &offered)
 {
     const Endpoint *e = m_context.devices.endpoint(patch.endpoint);
     auto *line = new QWidget;
@@ -264,7 +287,7 @@ void Connections::buildLine(const Patch &patch)
                 number = true;
             }
             if (!number || newHost.isEmpty() || newPort < 1 || newPort > 65535) return address->setText(shown);
-            reconnect(patch, ports::osc(newHost, newPort));
+            defer([this, patch, newHost, newPort] { reconnect(patch, ports::osc(newHost, newPort)); });
         });
         // The addresses the other devices use, to pick one of them
         std::vector<Endpoint> others;
@@ -278,7 +301,7 @@ void Connections::buildLine(const Patch &patch)
             known->setStyleSheet(QStringLiteral("QToolButton::menu-indicator { image: none; }")); // the ▾ says it
             auto *menu = new QMenu(known);
             for (const Endpoint &other : others)
-                menu->addAction(ports::label(other), this, [this, patch, other] { reconnect(patch, other); });
+                menu->addAction(ports::label(other), this, [this, patch, other] { defer([this, patch, other] { reconnect(patch, other); }); });
             known->setMenu(menu);
             h->addWidget(known);
         }
@@ -291,12 +314,12 @@ void Connections::buildLine(const Patch &patch)
         const int was = e->port;
         h->addWidget(port, 1);
         connect(port, &QSpinBox::editingFinished, this, [this, port, patch, was] {
-            if (port->value() != was) reconnect(patch, ports::oscListen(port->value()));
+            if (port->value() != was) defer([this, patch, to = port->value()] { reconnect(patch, ports::oscListen(to)); });
         });
     } else {
         auto *combo = new QComboBox;
         combo->setObjectName(QStringLiteral("midiPort"));
-        const auto choices = std::make_shared<std::vector<Endpoint>>(midiChoices());
+        const auto choices = std::make_shared<std::vector<Endpoint>>(offered);
         int current = -1;
         for (size_t i = 0; i < choices->size(); ++i) {
             combo->addItem(ports::label((*choices)[i]));
@@ -311,19 +334,19 @@ void Connections::buildLine(const Patch &patch)
         absent::follow(combo);
         h->addWidget(combo, 1);
         connect(combo, &QComboBox::activated, this, [this, patch, choices](int index) {
-            if (index >= 0 && size_t(index) < choices->size()) reconnect(patch, (*choices)[size_t(index)]);
+            if (index >= 0 && size_t(index) < choices->size()) defer([this, patch, to = (*choices)[size_t(index)]] { reconnect(patch, to); });
         });
     }
 
     auto *retry = new QPushButton(tr("Retry"));
     h->addWidget(retry);
     const quint64 eid = patch.endpoint;
-    connect(retry, &QPushButton::clicked, this, [this, eid] { m_context.devices.refreshEndpoint(eid); });
+    connect(retry, &QPushButton::clicked, this, [this, eid] { defer([this, eid] { m_context.devices.refreshEndpoint(eid); }); });
     auto *remove = new QToolButton;
     remove->setObjectName(QStringLiteral("removeConnection"));
     remove->setText(QStringLiteral("×"));
     remove->setToolTip(tr("Disconnect"));
-    connect(remove, &QToolButton::clicked, this, [this, patch] { this->remove(patch); });
+    connect(remove, &QToolButton::clicked, this, [this, patch] { defer([this, patch] { this->remove(patch); }); });
     h->addWidget(remove);
     v->addLayout(h);
 

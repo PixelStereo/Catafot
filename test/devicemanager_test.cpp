@@ -22,6 +22,7 @@
 #include <QElapsedTimer>
 #include <QNetworkDatagram>
 #include <QPushButton>
+#include <QToolButton>
 #include <QUdpSocket>
 #include <cstdio>
 
@@ -204,6 +205,43 @@ static void midiConnections()
     page.select(id);
     page.removeCurrent();
     CHECK(countOf(devices, Kind::Midi) == 0 && portsOf(devices, Kind::Midi) == 0);
+}
+
+
+// What a line asks of the application while the lines are made (CoreMIDI lets the events run when the ports are asked for): the lines made
+// by the refresh that came inside must not be shown beside those of the one it came in
+static void midiNestedRefresh()
+{
+    dev::Devices devices(QStringLiteral("DmTest"));
+    devices.setApplicationMidi(QStringLiteral("DmTest"));
+    Context context(devices, QStringLiteral("DmTest"));
+    MidiPage page(context);
+    page.resize(900, 600);
+    page.show();
+    page.add();
+    const quint64 id = page.current();
+    pump([] { return false; }, 300);
+    struct Spin : QObject {
+        QWidget *page;
+        bool armed = false;
+        bool eventFilter(QObject *, QEvent *e) override
+        {
+            if (!armed || e->type() != QEvent::ChildAdded || !qobject_cast<QComboBox *>(static_cast<QChildEvent *>(e)->child())) return false;
+            armed = false;
+            for (Connections *c : page->findChildren<Connections *>()) c->refresh();
+            return false;
+        }
+    } spin;
+    spin.page = &page;
+    qApp->installEventFilter(&spin);
+    for (const char *which : {"outputs", "inputs", "outputs"}) {
+        auto *connections = page.findChild<Connections *>(which);
+        spin.armed = true;
+        connections->findChild<QPushButton *>("addConnection")->click();
+        pump([] { return false; }, 400);
+        CHECK(connections->findChildren<QWidget *>("connection").size() == int(outs(devices, id, std::string(which) == "outputs" ? Direction::Out : Direction::In).size()));
+    }
+    qApp->removeEventFilter(&spin);
 }
 
 // Muting stops what is sent, not only what the screen says; and a removed clock leaves nothing for the next one
@@ -418,6 +456,7 @@ int main(int argc, char **argv)
     relink();
     fanOut();
     midiConnections();
+    midiNestedRefresh();
     heldNotes();
     timecodes();
     audio();
