@@ -84,7 +84,9 @@ public:
     {
         QJsonArray outputs;
         for (const auto &o : m_dmx->outputs()) outputs.append(o.toJson());
-        return QJsonObject{{"registry", m_context.devices.toJson()}, {"dmx_outputs", outputs}, {"timecodes", m_timecodes.toJson()},
+        QJsonArray inputs;
+        for (const auto &i : m_dmx->inputs()) inputs.append(i.toJson());
+        return QJsonObject{{"registry", m_context.devices.toJson()}, {"dmx_outputs", outputs}, {"dmx_inputs", inputs}, {"timecodes", m_timecodes.toJson()},
                            {"timelines", m_timelines->toJson()},
                            {"osc_input", QJsonObject{{"on", m_oscIn.enabled()}, {"port", m_oscPort->value()}}}};
     }
@@ -95,6 +97,8 @@ public:
         QList<pxs::dmx::Output> outputs;
         for (const auto &v : o.value("dmx_outputs").toArray()) outputs.append(pxs::dmx::Output::fromJson(v.toObject()));
         m_dmx->setOutputs(outputs);
+        const QJsonArray ins = o.value("dmx_inputs").toArray();
+        m_dmx->setInputs({devman::DmxInput::fromJson(ins.at(0).toObject(), false), devman::DmxInput::fromJson(ins.at(1).toObject(), true)});
         m_timecodes.fromJson(o.value("timecodes").toObject()); // before the devices: a clock made finds its settings
         m_context.devices.fromJson(o.value("registry").toObject());
         m_timelines->fromJson(o);
