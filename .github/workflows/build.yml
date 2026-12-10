@@ -189,8 +189,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { path: dist, merge-multiple: true }
+      - id: submodules
+        uses: PixelStereo/pxs-core/.github/actions/submodule-notes@main
+        continue-on-error: true
       - name: Publish release
         env:
+          SUBMODULE_NOTES: ${{ steps.submodules.outputs.notes }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -202,7 +206,7 @@ jobs:
           if gh release view "$t" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$t" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$t" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Synop $t"
+            gh release create "$t" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes "$SUBMODULE_NOTES" --title "Synop $t"
           fi
 
   # The download links of the README and the VERSION file follow the release
