@@ -4,6 +4,3 @@ changelog:
     authors:
       - pixelstereo-dependency-bot
       - "pixelstereo-dependency-bot[bot]"
-  categories:
-    - title: What's Changed
-      labels: ["*"]
