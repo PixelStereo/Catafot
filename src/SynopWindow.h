@@ -6,10 +6,9 @@
 #include <pxs/devicemanager/SideFrame.h>
 #include "Messages.h"
 #include "MidiMonitor.h"
-#include "NdiAtc.h"
-#include "OmtAtc.h"
 #include "Timelines.h"
 
+#include <pxs/devicemanager/AtcOutputs.h>
 #include <pxs/devicemanager/DmxPage.h>
 #include <pxs/devicemanager/Manager.h>
 #include <pxs/devicemanager/Pages.h>
@@ -39,7 +38,7 @@ public:
     std::function<void()> changed; // what is to be saved
 
     SynopWindow(pxs::devices::Devices &devices, pxs::dmx::Sender &sender)
-        : m_context(devices, QStringLiteral("Synop")), m_timecodes(m_context, {atcOutput<NdiAtc>(QStringLiteral("ATC · NDI")), atcOutput<OmtAtc>(QStringLiteral("ATC · OMT"))})
+        : m_context(devices, QStringLiteral("Synop")), m_timecodes(m_context, pxs::devicemanager::atcOutputs())
     {
         devices.setAudioLister([](bool inputs) {
             QStringList names;
@@ -133,19 +132,6 @@ protected:
     }
 
 private:
-    template <typename Atc>
-    static pxs::devicemanager::TimecodeExtra atcOutput(const QString &label)
-    {
-        struct Output : pxs::devicemanager::TimecodeOutput {
-            Output(const QString &name, std::function<TcReading()> read) : atc(name, std::move(read)) {}
-            QString status() const override { return atc.status(); }
-            Atc atc;
-        };
-        return {label, [](const QString &name, std::function<TcReading()> read) {
-                    return std::unique_ptr<pxs::devicemanager::TimecodeOutput>(new Output(name, std::move(read)));
-                }};
-    }
-
     // The names of the MIDI devices patched on each port, one way
     QHash<QString, QStringList> midiSources(pxs::devicemanager::Direction direction) const
     {
