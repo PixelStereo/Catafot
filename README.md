@@ -14,7 +14,9 @@
 </p>
 
 <!-- release-downloads:start -->
-No release to download yet.
+**LATEST VERSION · [v0.0.1](https://github.com/PixelStereo/Synop/releases/tag/v0.0.1)**
+
+[![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple_Silicon-6b7787?style=for-the-badge&logo=apple&logoColor=white&labelColor=1a1c20)](https://github.com/PixelStereo/Synop/releases/download/v0.0.1/Synop-macos-arm64-v0.0.1.zip)&nbsp;&nbsp;[![macOS Intel](https://img.shields.io/badge/macOS-Intel-515b69?style=for-the-badge&logo=apple&logoColor=white&labelColor=1a1c20)](https://github.com/PixelStereo/Synop/releases/download/v0.0.1/Synop-macos-x64-v0.0.1.zip)&nbsp;&nbsp;[![Windows Installer](https://img.shields.io/badge/Windows-Installer-2b6fb6?style=for-the-badge&logo=windows&logoColor=white&labelColor=1a1c20)](https://github.com/PixelStereo/Synop/releases/download/v0.0.1/Synop-windows-x64-v0.0.1-Setup.exe)&nbsp;&nbsp;[![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-b8821c?style=for-the-badge&logo=linux&logoColor=white&labelColor=1a1c20)](https://github.com/PixelStereo/Synop/releases/download/v0.0.1/Synop-linux-x64-v0.0.1.AppImage)&nbsp;&nbsp;[![Raspberry Pi AppImage](https://img.shields.io/badge/Raspberry_Pi-AppImage-a22846?style=for-the-badge&logo=raspberrypi&logoColor=white&labelColor=1a1c20)](https://github.com/PixelStereo/Synop/releases/download/v0.0.1/Synop-linux-arm64-v0.0.1.AppImage)
 <!-- release-downloads:end -->
 
 ---
