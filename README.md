@@ -5,13 +5,16 @@
 <h1 align="center">Synop</h1>
 
 <p align="center">
-  <strong>Everything your machine is saying on the network, MIDI and DMX — in one window.</strong><br>
+  <strong>Something isn't answering. Find out which side is silent.</strong><br>
+  Everything your machine says over the network, MIDI and DMX, in one window.<br>
   OSC · OSCQuery · MIDI · DMX · Timecode · Audio · Timelines
 </p>
 
 <p align="center">
-  macOS · Windows · Linux · Raspberry Pi &nbsp;|&nbsp; AGPL-3.0
+  macOS · Windows · Linux · Raspberry Pi &nbsp;|&nbsp; Free and open source
 </p>
+
+## Download
 
 <!-- release-downloads:start -->
 **LATEST VERSION · [v0.0.1](https://github.com/PixelStereo/Synop/releases/tag/v0.0.1)**
@@ -45,7 +48,7 @@ Hardware or virtual ports, sent to and received from. Send a control change to c
 Art-Net and sACN outputs, plus a **512-channel grid** for any universe: watch the network live, or click channels to send values.
 
 ### ⏱ Timecode
-Read it from MIDI (MTC) or an audio input (LTC), or generate it right here — rate, start, run. Send it out as **MTC** to MIDI ports, **LTC** to the channel of an audio output, or **ATC** inside an NDI source (needs the NDI Runtime).
+Read it from MIDI (MTC) or an audio input (LTC), or generate it right here — rate, start, run. Send it out as **MTC** to MIDI ports, **LTC** to the channel of an audio output, or **ATC** inside an NDI or OMT source (needs the matching runtime).
 
 ### 🔊 Audio
 See the level of any input, send a test signal to any output.
@@ -78,3 +81,4 @@ Everything sent, everything heard, in one place.
 ## License
 
 [AGPL-3.0](LICENSE) — a [Pixel Stereo](https://github.com/PixelStereo) project.
+
