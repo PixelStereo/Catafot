@@ -7,7 +7,7 @@
 #include "Messages.h"
 #include "MidiMonitor.h"
 #include "NdiAtc.h"
-#include "OscListener.h"
+#include "OmtAtc.h"
 #include "Timelines.h"
 
 #include <pxs/devicemanager/DmxPage.h>
@@ -15,6 +15,8 @@
 #include <pxs/devicemanager/Pages.h>
 #include <pxs/devicemanager/RailIcons.h>
 #include <pxs/devicemanager/MediaPages.h>
+
+#include <pxs/core/device/routing.h>
 
 #include <QApplication>
 #include <QCheckBox>
@@ -37,7 +39,7 @@ public:
     std::function<void()> changed; // what is to be saved
 
     SynopWindow(pxs::devices::Devices &devices, pxs::dmx::Sender &sender)
-        : m_context(devices, QStringLiteral("Synop")), m_timecodes(m_context, ndiOutput())
+        : m_context(devices, QStringLiteral("Synop")), m_timecodes(m_context, {atcOutput<NdiAtc>(QStringLiteral("ATC · NDI")), atcOutput<OmtAtc>(QStringLiteral("ATC · OMT"))})
     {
         devices.setAudioLister([](bool inputs) {
             QStringList names;
@@ -55,14 +57,24 @@ public:
 
         connect(&m_context.router, &pxs::devicemanager::Router::muteChanged, this, [this] {
             m_midiIn.setActive(!m_context.router.muted(pxs::devicemanager::Kind::Midi));
-            m_oscIn.setActive(!m_context.router.muted(pxs::devicemanager::Kind::Osc));
         });
         // What comes in on the port an OSC device receives from (MIDI inputs are all in the Log already)
         connect(&devices, &pxs::devices::Devices::received, this, [this](quint64 id, const QString &path, double value) {
             const auto *d = m_context.devices.find(id);
             if (!d || d->kind != pxs::devicemanager::Kind::Osc || m_context.router.muted(pxs::devicemanager::Kind::Osc)) return;
-            logEvent(EventLog::OscIn, [&] { return QStringLiteral("%1 %2 = %3").arg(pxs::devicemanager::qs(d->name), path).arg(value); });
+            logEvent(EventLog::OscIn, {pxs::devicemanager::qs(d->name)}, [&] { return QStringLiteral("%1 = %2").arg(path).arg(value); });
         });
+        const auto ports = [this] {
+            auto byPort = midiSources(pxs::devicemanager::Direction::In);
+            // What is sent on a virtual port comes back as an input of this machine: named for the device it was sent for
+            m_midiOut = midiSources(pxs::devicemanager::Direction::Out); // kept: asking for the ports at each message is slow
+            const auto &out = m_midiOut;
+            for (auto i = out.constBegin(); i != out.constEnd(); ++i)
+                if (!byPort.contains(i.key())) byPort.insert(i.key(), i.value());
+            m_midiIn.setDevices(byPort);
+        };
+        connect(&devices, &pxs::devices::Devices::changed, this, ports);
+        ports();
         const auto save = [this] { if (changed) changed(); };
         connect(&devices, &pxs::devices::Devices::changed, this, save);
         connect(&m_context.history, &pxs::devicemanager::History::changed, this, save);
@@ -78,7 +90,6 @@ public:
     pxs::devicemanager::DmxPage &dmx() { return *m_dmx; }
     Timelines &timelines() { return *m_timelines; }
     Timeline &timeline() { return *m_timelines->current(); } // the one selected
-    OscListener &oscInput() { return m_oscIn; }
 
     QJsonObject toJson() const
     {
@@ -87,8 +98,7 @@ public:
         QJsonArray inputs;
         for (const auto &i : m_dmx->inputs()) inputs.append(i.toJson());
         return QJsonObject{{"registry", m_context.devices.toJson()}, {"dmx_outputs", outputs}, {"dmx_inputs", inputs}, {"timecodes", m_timecodes.toJson()},
-                           {"timelines", m_timelines->toJson()},
-                           {"osc_input", QJsonObject{{"on", m_oscIn.enabled()}, {"port", m_oscPort->value()}}}};
+                           {"timelines", m_timelines->toJson()}};
     }
     // What was kept: no step to undo
     void fromJson(const QJsonObject &o)
@@ -103,11 +113,6 @@ public:
         m_context.devices.fromJson(o.value("registry").toObject());
         m_timelines->fromJson(o);
         m_timelineKnown = m_timelines->toJson();
-        const QJsonObject in = o.value("osc_input").toObject();
-        m_oscPort->setValue(in.value("port").toInt(8000));
-        if (in.value("on").toBool()) m_oscIn.enable(quint16(m_oscPort->value()));
-        else m_oscIn.stop();
-        refreshOscInput();
         m_manager->updateRail();
     }
 
@@ -128,35 +133,109 @@ protected:
     }
 
 private:
-    static pxs::devicemanager::TimecodeExtra ndiOutput()
+    template <typename Atc>
+    static pxs::devicemanager::TimecodeExtra atcOutput(const QString &label)
     {
         struct Output : pxs::devicemanager::TimecodeOutput {
-            Output(const QString &name, NdiAtc::Reading read) : atc(name, std::move(read)) {}
+            Output(const QString &name, std::function<TcReading()> read) : atc(name, std::move(read)) {}
             QString status() const override { return atc.status(); }
-            NdiAtc atc;
+            Atc atc;
         };
-        return {QStringLiteral("ATC · NDI"), [](const QString &name, std::function<TcReading()> read) {
+        return {label, [](const QString &name, std::function<TcReading()> read) {
                     return std::unique_ptr<pxs::devicemanager::TimecodeOutput>(new Output(name, std::move(read)));
                 }};
     }
 
+    // The names of the MIDI devices patched on each port, one way
+    QHash<QString, QStringList> midiSources(pxs::devicemanager::Direction direction) const
+    {
+        QHash<QString, QStringList> byPort;
+        for (const auto *d : m_context.devices.all()) {
+            if (d->kind != pxs::devicemanager::Kind::Midi) continue;
+            for (const auto &p : d->patches) {
+                const auto *e = p.direction == direction ? m_context.devices.endpoint(p.endpoint) : nullptr;
+                if (!e) continue;
+                QString port = pxs::devicemanager::qs(e->isVirtual() ? pxs::core::device::virtualPortName(*e, direction) : e->midiPort);
+                if (port.isEmpty()) // the first port of the machine
+                    port = (direction == pxs::devicemanager::Direction::In ? pxs::midi::inputNames() : pxs::midi::outputNames()).value(0);
+                QStringList &names = byPort[port];
+                if (!names.contains(pxs::devicemanager::qs(d->name))) names << pxs::devicemanager::qs(d->name);
+            }
+        }
+        return byPort;
+    }
+    // The devices of a kind one of whose ports is as asked
+    template <typename Match>
+    QStringList devicesOn(pxs::devicemanager::Kind kind, pxs::devicemanager::Direction direction, Match match) const
+    {
+        QStringList names;
+        for (const auto *d : m_context.devices.all()) {
+            if (d->kind != kind) continue;
+            for (const auto &p : d->patches) {
+                const auto *e = p.direction == direction ? m_context.devices.endpoint(p.endpoint) : nullptr;
+                if (e && match(*e)) {
+                    names << pxs::devicemanager::qs(d->name);
+                    break;
+                }
+            }
+        }
+        return names;
+    }
+    // The devices a channel of the Log can be filtered by
+    QStringList logDevices(int channel) const
+    {
+        using pxs::devicemanager::Kind;
+        QStringList names;
+        for (const auto *d : m_context.devices.all()) {
+            const bool of = channel == EventLog::OscIn ? d->kind == Kind::Osc || d->kind == Kind::OscQuery
+                          : channel == EventLog::MidiIn ? d->kind == Kind::Midi
+                          : channel == EventLog::TimecodeIn && d->kind == Kind::Timecode;
+            if (of) names << pxs::devicemanager::qs(d->name);
+        }
+        return names;
+    }
+
     void wireLog()
     {
+        using pxs::devicemanager::Direction;
+        using pxs::devicemanager::Kind;
+        using pxs::devicemanager::qs;
         const auto json = [](const QJsonArray &v) { return QString::fromUtf8(QJsonDocument(v).toJson(QJsonDocument::Compact)); };
-        m_context.router.sentOsc = [](const pxs::devicemanager::Endpoint &to, const QString &path, double value) {
-            logEvent(EventLog::OscOut, [&] { return QStringLiteral("%1:%2 %3 = %4").arg(pxs::devicemanager::qs(to.host)).arg(to.port).arg(path).arg(value); });
+        m_context.router.sentOsc = [this](const pxs::devicemanager::Endpoint &to, const QString &path, double value) {
+            if (!EventLog::instance().wants(EventLog::OscOut)) return;
+            const auto who = devicesOn(Kind::Osc, Direction::Out, [&](const auto &e) { return e.host == to.host && e.port == to.port; });
+            logEvent(EventLog::OscOut, who, [&] { return QStringLiteral("%1:%2 %3 = %4").arg(qs(to.host)).arg(to.port).arg(path).arg(value); });
         };
-        m_context.router.sentMidi = [](const QString &port, const std::vector<uint8_t> &m) {
-            logEvent(EventLog::MidiOut, [&] { return port + QStringLiteral(" · ") + midiText(m.data(), m.size()); });
+        m_context.router.sentMidi = [this](const QString &port, const std::vector<uint8_t> &m) {
+            if (!EventLog::instance().wants(EventLog::MidiOut)) return;
+            logEvent(EventLog::MidiOut, m_midiOut.value(port), [&] { return port + QStringLiteral(" · ") + midiText(m.data(), m.size()); });
         };
-        m_context.remoteWrote = [json](const QString &server, const QString &path, const QJsonArray &v) {
-            logEvent(EventLog::OscOut, [&] { return QStringLiteral("%1 %2 = %3").arg(server, path, json(v)); });
+        // An OSCQuery server is named by what its view calls it: a device's name, or its address
+        const auto server = [this](const QString &label) {
+            for (const auto *d : m_context.devices.all()) {
+                if (d->kind != Kind::OscQuery) continue;
+                for (const auto &p : d->patches) {
+                    const auto *e = m_context.devices.endpoint(p.endpoint);
+                    if (qs(d->name) == label || (e && pxs::devicemanager::ports::label(*e) == label)) return QStringList{qs(d->name)};
+                }
+            }
+            return QStringList();
         };
-        m_context.remoteReceived = [json](const QString &server, const QString &path, const QJsonArray &v) {
-            logEvent(EventLog::OscIn, [&] { return QStringLiteral("%1 %2 = %3").arg(server, path, json(v)); });
+        m_context.remoteWrote = [json, server](const QString &from, const QString &path, const QJsonArray &v) {
+            const QStringList who = server(from);
+            logEvent(EventLog::OscOut, who, [&] { return who.contains(from) ? QStringLiteral("%1 = %2").arg(path, json(v)) : QStringLiteral("%1 %2 = %3").arg(from, path, json(v)); });
         };
-        m_timecodes.heard = [](const QString &protocol, const QString &from, const Timecode &tc) {
-            logEvent(EventLog::TimecodeIn, [&] { return QStringLiteral("%1 · %2 · %3").arg(protocol, from, tc.toString()); });
+        m_context.remoteReceived = [json, server](const QString &from, const QString &path, const QJsonArray &v) {
+            const QStringList who = server(from);
+            logEvent(EventLog::OscIn, who, [&] { return who.contains(from) ? QStringLiteral("%1 = %2").arg(path, json(v)) : QStringLiteral("%1 %2 = %3").arg(from, path, json(v)); });
+        };
+        m_timecodes.heard = [this](const QString &protocol, const QString &from, const Timecode &tc) {
+            if (!EventLog::instance().wants(EventLog::TimecodeIn)) return;
+            const auto who = devicesOn(Kind::Timecode, Direction::In, [&](const auto &e) {
+                return from == pxs::devicemanager::ports::label(e) || from == qs(e.midiPort) || from == qs(e.audioDevice)
+                    || (e.isVirtual() && from == qs(pxs::core::device::virtualPortName(e, Direction::In)));
+            });
+            logEvent(EventLog::TimecodeIn, who, [&] { return QStringLiteral("%1 · %2 · %3").arg(protocol, from, tc.toString()); });
         };
     }
 
@@ -184,7 +263,7 @@ private:
             };
         };
         m_manager->addPage({tr("OSC"), tr("Receivers to send messages to"), icons::osc, new pxs::devicemanager::OscPage(m_context), Kind::Osc,
-                            tr("Nothing is sent to an OSC device, and the Log does not listen."), count(Kind::Osc), online(Kind::Osc)});
+                            tr("Nothing is sent to an OSC device."), count(Kind::Osc), online(Kind::Osc)});
         m_manager->addPage({tr("OSCQuery"), tr("Servers found on the network, their values and controls"), icons::oscquery, new pxs::devicemanager::OscQueryPage(m_context),
                             Kind::OscQuery, tr("The trees of the servers are not shown, and nothing is written to them."), count(Kind::OscQuery), online(Kind::OscQuery)});
         m_manager->addPage({tr("MIDI"), tr("Devices, the ports they are on, and what comes in"), icons::midi, new pxs::devicemanager::MidiPage(m_context), Kind::Midi,
@@ -251,58 +330,18 @@ private:
     {
         auto *page = new QWidget;
         auto *log = new LogPanel;
+        log->devices = [this](int channel) { return logDevices(channel); };
         auto *column = pxs::devicemanager::sideFrame(page, log);
         column->addWidget(log->side());
-        column->addSpacing(14);
-        m_oscOn = new QCheckBox(tr("Listen to OSC on UDP port"));
-        m_oscOn->setToolTip(tr("Every OSC message that arrives on this port is a line of the Log (OSC IN): its sender, its address and its typed arguments"));
-        m_oscPort = new QSpinBox;
-        m_oscPort->setRange(0, 65535);
-        m_oscPort->setValue(8000);
-        m_oscPort->setToolTip(tr("0: any free port"));
-        m_oscStatus = new QLabel;
-        m_oscStatus->setWordWrap(true);
-        column->addWidget(m_oscOn);
-        column->addWidget(m_oscPort);
-        column->addWidget(m_oscStatus);
         column->addStretch(1);
-        const auto apply = [this] {
-            if (m_oscOn->isChecked()) m_oscIn.enable(quint16(m_oscPort->value()));
-            else m_oscIn.stop();
-            refreshOscInput();
-            if (changed) changed();
-        };
-        connect(m_oscOn, &QCheckBox::toggled, this, apply);
-        connect(m_oscPort, &QSpinBox::editingFinished, this, [this, apply] { if (m_oscOn->isChecked()) apply(); });
-        m_oscIn.changed = [this] { refreshOscInput(); };
-        refreshOscInput();
         return page;
     }
-    void refreshOscInput()
-    {
-        const QSignalBlocker block(m_oscOn);
-        m_oscOn->setChecked(m_oscIn.enabled());
-        QString text;
-        if (!m_oscIn.enabled()) text = tr("Not listening");
-        else if (m_context.router.muted(pxs::devicemanager::Kind::Osc)) text = tr("OSC is muted");
-        else if (!m_oscIn.error().isEmpty()) text = tr("Cannot listen: %1").arg(m_oscIn.error());
-        else text = tr("Listening on port %1 · %2 messages").arg(m_oscIn.port()).arg(m_oscIn.received());
-        m_oscStatus->setText(text);
-        if (m_oscIn.listening() && m_oscPort->value() == 0) {
-            const QSignalBlocker b(m_oscPort);
-            m_oscPort->setValue(m_oscIn.port());
-        }
-    }
-
     pxs::devicemanager::Context m_context;
     pxs::devicemanager::Timecodes m_timecodes;
-    OscListener m_oscIn;
     MidiMonitor m_midiIn;
+    QHash<QString, QStringList> m_midiOut; // the devices that send to each port
     pxs::devicemanager::Manager *m_manager = nullptr;
     pxs::devicemanager::DmxPage *m_dmx = nullptr;
     Timelines *m_timelines = nullptr;
     QJsonArray m_timelineKnown;
-    QCheckBox *m_oscOn = nullptr;
-    QSpinBox *m_oscPort = nullptr;
-    QLabel *m_oscStatus = nullptr;
 };

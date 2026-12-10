@@ -7,6 +7,8 @@
 #include <QObject>
 #include <QTimer>
 #include <map>
+#include <memory>
+#include <mutex>
 
 // Every MIDI input of the machine and the application's virtual ones, each message in the Log as it came. Looked for again
 // every few seconds, so that a controller plugged in is heard.
@@ -26,6 +28,13 @@ public:
             if (auto in = s.first.lock()) in->stop(s.second);
     }
 
+    // The devices that receive from each port, by its name: kept here, as messages come on the MIDI thread
+    void setDevices(const QHash<QString, QStringList> &byPort)
+    {
+        const std::lock_guard<std::mutex> lock(m_devices->mutex);
+        m_devices->byPort = byPort;
+    }
+
     // Muted: every input is let go, and none is looked for
     void setActive(bool active)
     {
@@ -43,10 +52,19 @@ public:
     }
 
 private:
-    static int listen(pxs::midi::SharedInput &in)
+    struct ByPort {
+        std::mutex mutex;
+        QHash<QString, QStringList> byPort;
+    };
+    int listen(pxs::midi::SharedInput &in)
     {
-        return in.listen([name = in.name()](const uint8_t *m, size_t n) {
-            logEvent(EventLog::MidiIn, [&] { return name + QStringLiteral(" · ") + midiText(m, n); });
+        return in.listen([name = in.name(), devices = m_devices](const uint8_t *m, size_t n) {
+            QStringList who;
+            {
+                const std::lock_guard<std::mutex> lock(devices->mutex);
+                who = devices->byPort.value(name);
+            }
+            logEvent(EventLog::MidiIn, who, [&] { return name + QStringLiteral(" · ") + midiText(m, n); });
         });
     }
     void scan()
@@ -67,6 +85,7 @@ private:
             if (!m_hardware.count(name))
                 if (auto in = pxs::midi::openInput(name, nullptr)) m_hardware.emplace(name, std::make_pair(in, listen(*in)));
     }
+    std::shared_ptr<ByPort> m_devices = std::make_shared<ByPort>(); // outlives a message still on its way
     bool m_active = true;
     QTimer m_scan;
     QStringList m_tried;

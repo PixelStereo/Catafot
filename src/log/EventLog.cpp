@@ -42,6 +42,34 @@ void EventLog::setWanted(int channel, bool on)
     else m_wanted.fetch_and(~(1u << channel), std::memory_order_relaxed);
 }
 
+static QString sourceKey(int channel, const QString &source)
+{
+    const int protocol = channel == EventLog::OscOut ? EventLog::OscIn : channel == EventLog::MidiOut ? EventLog::MidiIn : channel;
+    return QString::number(protocol) + QLatin1Char('/') + source;
+}
+
+void EventLog::setSourceWanted(int channel, const QString &source, bool on)
+{
+    std::lock_guard<std::mutex> lk(m_mutex);
+    if (on) m_hidden.remove(sourceKey(channel, source));
+    else m_hidden.insert(sourceKey(channel, source));
+}
+
+bool EventLog::sourceWanted(int channel, const QString &source) const
+{
+    std::lock_guard<std::mutex> lk(m_mutex);
+    return !m_hidden.contains(sourceKey(channel, source));
+}
+
+bool EventLog::wants(int channel, const QStringList &sources) const
+{
+    if (!wants(channel)) return false;
+    if (sources.isEmpty()) return sourceWanted(channel, QString());
+    for (const QString &source : sources)
+        if (sourceWanted(channel, source)) return true;
+    return false;
+}
+
 QString EventLog::keyOf(const QString &message)
 {
     int cut = message.indexOf(QLatin1String("  "));

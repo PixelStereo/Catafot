@@ -29,6 +29,30 @@ target_compile_definitions(Synop PRIVATE SYNOP_NAME="${SYNOP_APP_NAME}")
 set_target_properties(Synop PROPERTIES OUTPUT_NAME "${SYNOP_APP_NAME}"
   MACOSX_BUNDLE_GUI_IDENTIFIER com.pixelstereo.synop
   MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/packaging/Info.plist.in")
+# The NDI library (ATC over NDI), put in the bundle when this machine has one: it is loaded at run time, never linked
+if(APPLE)
+  find_file(SYNOP_NDI_LIBRARY libndi.dylib PATHS ENV NDI_RUNTIME_DIR_V6 /usr/local/lib "/Library/NDI SDK for Apple/lib/macOS"
+            NO_DEFAULT_PATH DOC "libndi.dylib to put in the application")
+  if(SYNOP_NDI_LIBRARY)
+    add_custom_command(TARGET Synop POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SYNOP_NDI_LIBRARY}" "$<TARGET_BUNDLE_CONTENT_DIR:Synop>/Frameworks/libndi.dylib" VERBATIM)
+  else()
+    message(STATUS "NDI library not found: install the NDI Runtime or SDK, or set -DSYNOP_NDI_LIBRARY=/path/libndi.dylib")
+  endif()
+endif()
+# The OMT libraries (ATC over OMT), put in the bundle from a folder that has them: libomt and its codec libvmx
+if(APPLE)
+  set(SYNOP_OMT_DIR "" CACHE PATH "A folder with libomt.dylib and libvmx.dylib, to put in the application")
+  if(SYNOP_OMT_DIR)
+    add_custom_command(TARGET Synop POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SYNOP_OMT_DIR}/libomt.dylib" "${SYNOP_OMT_DIR}/libvmx.dylib" "$<TARGET_BUNDLE_CONTENT_DIR:Synop>/Frameworks/"
+      # Not in Frameworks: the signature of a bundle takes only code there
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SYNOP_OMT_DIR}/OMT-LICENSES.txt" "$<TARGET_BUNDLE_CONTENT_DIR:Synop>/Resources/OMT-LICENSES.txt"
+      # They come unsigned from their build: signed before the bundle is
+      COMMAND /usr/bin/codesign --force --sign - "$<TARGET_BUNDLE_CONTENT_DIR:Synop>/Frameworks/libomt.dylib" "$<TARGET_BUNDLE_CONTENT_DIR:Synop>/Frameworks/libvmx.dylib"
+      VERBATIM)
+  endif()
+endif()
 if(APPLE AND NOT CMAKE_GENERATOR STREQUAL "Xcode")
   # Seal Info.plist and give the local app its bundle identity before macOS asks for consent.
   add_custom_command(TARGET Synop POST_BUILD
