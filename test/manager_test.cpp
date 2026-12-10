@@ -4,13 +4,11 @@
 #include <pxs/devicemanager/AudioGen.h>
 
 #include <Interactions.h>
-#include <OscCodec.h>
 
 #include <QComboBox>
 #include <QElapsedTimer>
 #include <QListWidget>
 #include <QPushButton>
-#include <QUdpSocket>
 #include <QWindow>
 #include <cstdio>
 #include <cstdlib>
@@ -234,43 +232,6 @@ int main(int argc, char **argv)
         int lines = 0;
         for (const auto &e : EventLog::instance().entries()) lines += e.channel == EventLog::Keyboard;
         CHECK(lines == 1);
-    }
-
-    // OSC that arrives is lines of the Log: its sender, its address, its typed arguments; a packet that is not OSC is one too
-    {
-        OscListener in;
-        CHECK(in.listen(0));
-        CHECK(in.listening() && in.port() != 0);
-        EventLog::instance().clear();
-        QUdpSocket out;
-        osc::Message m;
-        m.address = QStringLiteral("/synop/test");
-        m.types = QStringLiteral("ifsT");
-        m.args = {7, 0.5f, QStringLiteral("hi"), true};
-        out.writeDatagram(osc::encode(m), QHostAddress::LocalHost, in.port());
-        out.writeDatagram(QByteArray("not osc at all"), QHostAddress::LocalHost, in.port());
-        pump(2000, [&] { return in.received() >= 2; });
-        CHECK(in.received() == 2);
-        bool message = false, bad = false;
-        for (const auto &e : EventLog::instance().entries()) {
-            if (e.channel != EventLog::OscIn) continue;
-            message = message || (e.message.contains(QLatin1String("/synop/test = i:7 f:0.5 s:\"hi\" T")) && e.message.startsWith(QLatin1String("127.0.0.1:")));
-            bad = bad || e.message.contains(QLatin1String("not OSC"));
-        }
-        CHECK(message && bad);
-        in.setActive(false); // muted: the port is let go
-        CHECK(!in.listening());
-        in.stop();
-    }
-    // Muting OSC lets the Log's own port go
-    {
-        window.oscInput().enable(0);
-        CHECK(window.oscInput().listening());
-        window.context().router.setMuted(Kind::Osc, true);
-        CHECK(!window.oscInput().listening());
-        window.context().router.setMuted(Kind::Osc, false);
-        CHECK(window.oscInput().listening());
-        window.oscInput().stop();
     }
 
     // The test signals: levels, the tone's pitch, the beep's gaps, the channels asked

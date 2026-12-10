@@ -69,6 +69,23 @@ inline const Lib &lib()
 }
 } // namespace ndi
 
+// The picture of both ATC outputs (NDI, OMT): the timecode burned in
+inline QFont atcFont()
+{
+    QFont font;
+    font.setFamilies({QStringLiteral("Menlo"), QStringLiteral("Consolas"), QStringLiteral("monospace")});
+    font.setPixelSize(72);
+    return font;
+}
+inline void drawAtc(QImage &picture, const QFont &font, const Timecode &tc)
+{
+    picture.fill(Qt::black);
+    QPainter p(&picture);
+    p.setPen(Qt::white);
+    p.setFont(font);
+    p.drawText(picture.rect(), Qt::AlignCenter, tc.toString());
+}
+
 // One NDI source sending a clock's timecode, from a thread of its own (NDI paces it at the frame rate)
 class NdiAtc
 {
@@ -97,22 +114,14 @@ private:
         void *send = ndi::lib().create(&create);
         if (!send) return;
         QImage picture(640, 360, QImage::Format_ARGB32); // BGRA in memory
-        QFont font;
-        font.setFamilies({QStringLiteral("Menlo"), QStringLiteral("Consolas"), QStringLiteral("monospace")});
-        font.setPixelSize(72);
+        const QFont font = atcFont();
         TcSequence sequence; // one frame after the other while the clock runs, whatever the jitter of its reading
         while (!m_stop) {
             const TcReading r = m_read();
             Timecode tc = Timecode::fromFrames(int64_t(std::floor(r.frames + 1e-6)), r.rate);
             if (r.running) tc = sequence.next(tc).value_or(tc);
             else sequence.reset();
-            picture.fill(Qt::black);
-            {
-                QPainter p(&picture);
-                p.setPen(Qt::white);
-                p.setFont(font);
-                p.drawText(picture.rect(), Qt::AlignCenter, tc.toString());
-            }
+            drawAtc(picture, font, tc);
             ndi::VideoFrame v{};
             v.xres = picture.width();
             v.yres = picture.height();

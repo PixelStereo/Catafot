@@ -9,7 +9,9 @@
 //
 // Its lines have a sequence number: the panel adds and removes rows by it instead of rebuilding the table.
 
+#include <QSet>
 #include <QString>
+#include <QStringList>
 #include <QtGlobal>
 #include <array>
 #include <atomic>
@@ -41,6 +43,11 @@ public:
     bool wants(int channel) const;
     bool wants(const QString &channel) const { return wants(channelOf(channel)); }
     void setWanted(int channel, bool on);
+    // The devices of a channel shown or not, IN and OUT together (a protocol's devices are the same both ways). "": what no device is for
+    void setSourceWanted(int channel, const QString &source, bool on);
+    bool sourceWanted(int channel, const QString &source) const;
+    // The channel, and one of these devices at least (none named: what no device is for)
+    bool wants(int channel, const QStringList &sources) const;
 
     // Any thread. nowMs < 0: the clock now
     void append(int channel, const QString &message, qint64 nowMs = -1);
@@ -58,6 +65,7 @@ public:
 private:
     mutable std::mutex m_mutex;
     std::vector<Entry> m_ring;
+    QSet<QString> m_hidden; // "<protocol>/<device>"
     size_t m_head = 0, m_count = 0; // m_head: the oldest
     int m_capacity, m_maxPerSecond;
     quint64 m_nextSeq = 1;

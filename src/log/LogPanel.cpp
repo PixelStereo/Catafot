@@ -2,6 +2,9 @@
 
 #include <pxs/Theme.h>
 
+#include <QCheckBox>
+#include <QFrame>
+
 #include <QDateTime>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -9,7 +12,6 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QTableView>
-#include <QToolButton>
 #include <QVBoxLayout>
 
 LogPanel::LogPanel(QWidget *parent, EventLog *log) : QWidget(parent), m_log(log ? log : &EventLog::instance())
@@ -20,21 +22,19 @@ LogPanel::LogPanel(QWidget *parent, EventLog *log) : QWidget(parent), m_log(log 
     m_side = new QWidget(this);
     auto *filters = new QVBoxLayout(m_side);
     filters->setContentsMargins(0, 0, 0, 0);
-    for (int c = 0; c < EventLog::ChannelCount; ++c) {
-        const QString channel = EventLog::channelName(c);
-        auto *button = new QToolButton(m_side);
-        button->setText(channel);
-        button->setCheckable(true);
-        button->setChecked(m_log->wants(c));
-        button->setToolButtonStyle(Qt::ToolButtonTextOnly);
-        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        // A channel shown is lit in its colour
-        button->setStyleSheet(QStringLiteral("QToolButton:checked { background:%1; color:%2; border-color:%1; }")
-                                  .arg(LogModel::channelColor(c).name(), pxs::current().dark.name()));
-        button->setToolTip(QStringLiteral("Show or hide %1 events (hidden: not even recorded)").arg(channel));
-        connect(button, &QToolButton::toggled, this, [this, c](bool on) { m_log->setWanted(c, on); });
-        m_filters.insert(channel, button);
-        filters->addWidget(button);
+    m_protocols = {{QStringLiteral("OSC"), {EventLog::OscIn, EventLog::OscOut}, nullptr},
+                   {QStringLiteral("MIDI"), {EventLog::MidiIn, EventLog::MidiOut}, nullptr},
+                   {QStringLiteral("DMX"), {EventLog::DmxIn}, nullptr},
+                   {QStringLiteral("TIMECODE"), {EventLog::TimecodeIn}, nullptr},
+                   {QStringLiteral("KEYBOARD"), {EventLog::Keyboard}, nullptr}};
+    for (size_t i = 0; i < m_protocols.size(); ++i) {
+        Protocol &p = m_protocols[i];
+        p.button = new QPushButton(p.name + QStringLiteral("  ▾"), m_side);
+        p.button->setObjectName(QStringLiteral("filter") + p.name);
+        p.button->setToolTip(QStringLiteral("What of %1 is shown (hidden: not even recorded)").arg(p.name));
+        connect(p.button, &QPushButton::clicked, this, [this, i] { openFilter(i); });
+        showState(p);
+        filters->addWidget(p.button);
     }
     auto *clear = new QPushButton(QStringLiteral("Clear"), m_side);
     filters->addWidget(clear);
@@ -67,6 +67,53 @@ LogPanel::LogPanel(QWidget *parent, EventLog *log) : QWidget(parent), m_log(log 
     m_timer.start();
 }
 
+
+// Outlined in the protocol's colour while something of it is shown
+void LogPanel::showState(const Protocol &p)
+{
+    bool on = false;
+    for (const int c : p.channels) on = on || m_log->wants(c);
+    p.button->setStyleSheet(QStringLiteral("QPushButton { background:transparent; border:1px solid %1; border-radius:6px; padding:4px 10px; }")
+                                .arg(on ? LogModel::channelColor(p.channels.front()).name() : pxs::current().border.name()));
+}
+
+void LogPanel::openFilter(size_t protocol)
+{
+    const Protocol &p = m_protocols[protocol];
+    auto *popup = new QFrame(p.button, Qt::Popup);
+    popup->setObjectName(QStringLiteral("filterPopup"));
+    popup->setAttribute(Qt::WA_DeleteOnClose);
+    popup->setFrameShape(QFrame::StyledPanel);
+    auto *column = new QVBoxLayout(popup);
+    const bool both = p.channels.size() > 1;
+    for (size_t k = 0; k < p.channels.size(); ++k) {
+        const int c = p.channels[k];
+        auto *box = new QCheckBox(!both ? QStringLiteral("Show") : k == 0 ? QStringLiteral("In") : QStringLiteral("Out"));
+        box->setChecked(m_log->wants(c));
+        column->addWidget(box);
+        connect(box, &QCheckBox::toggled, popup, [this, c, protocol](bool on) {
+            m_log->setWanted(c, on);
+            showState(m_protocols[protocol]);
+        });
+    }
+    const int first = p.channels.front();
+    const QStringList names = devices ? devices(first) : QStringList();
+    if (!names.isEmpty()) {
+        auto *line = new QFrame;
+        line->setFrameShape(QFrame::HLine);
+        column->addWidget(line);
+        for (const QString &name : names + QStringList{QString()}) {
+            auto *box = new QCheckBox(name.isEmpty() ? QStringLiteral("Others") : name);
+            box->setObjectName(QStringLiteral("filterDevice"));
+            box->setChecked(m_log->sourceWanted(first, name));
+            column->addWidget(box);
+            connect(box, &QCheckBox::toggled, popup, [this, first, name](bool on) { m_log->setSourceWanted(first, name, on); });
+        }
+    }
+    popup->adjustSize();
+    popup->move(p.button->mapToGlobal(QPoint(0, p.button->height())));
+    popup->show();
+}
 
 void LogPanel::refresh()
 {
