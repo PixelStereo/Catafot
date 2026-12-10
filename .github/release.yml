@@ -1,0 +1,6 @@
+# The submodule bumps are described by the release workflow, from the submodule's own commits
+changelog:
+  exclude:
+    authors:
+      - pixelstereo-dependency-bot
+      - "pixelstereo-dependency-bot[bot]"
