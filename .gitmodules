@@ -2,3 +2,7 @@
 	path = third_party/pxs-qt
 	url = https://github.com/PixelStereo/pxs-qt.git
 	branch = main
+[submodule "third_party/pxs-av"]
+	path = third_party/pxs-av
+	url = https://github.com/PixelStereo/pxs-av.git
+	branch = main

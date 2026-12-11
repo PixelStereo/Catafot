@@ -8,11 +8,21 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network Multimedia)
+
+# pxs-qt uses the NDI and OMT targets supplied by the application.
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/pxs-av/CMakeLists.txt")
+  message(FATAL_ERROR "pxs-av is missing: run git submodule update --init --recursive")
+endif()
+set(PXS_AV_AUDIO OFF CACHE BOOL "")
+set(PXS_AV_SYPHON OFF CACHE BOOL "")
+set(PXS_AV_SPOUT OFF CACHE BOOL "")
+add_subdirectory(third_party/pxs-av EXCLUDE_FROM_ALL)
+
 set(PXS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(PXS_CORE_BUILD_RTMIDI ON CACHE BOOL "" FORCE) # the MIDI ports (CoreMIDI, WinMM, ALSA)
 add_subdirectory(third_party/pxs-qt EXCLUDE_FROM_ALL)
 if(NOT TARGET pxs::atc)
-  message(FATAL_ERROR "ATC over NDI and OMT is missing from pxs-qt: run git submodule update --init --recursive")
+  message(FATAL_ERROR "ATC over NDI and OMT requires both PXS_AV_NDI and PXS_AV_OMT and a recursive submodule checkout")
 endif()
 
 # The Log panel of NyxMap (the events of OSC and MIDI, merged when repeated, shown ten times a second at most)
