@@ -6,7 +6,7 @@ on:
         description: Dependency to check for a validated update
         required: true
         type: choice
-        options: [pxs-qt]
+        options: [pxs-qt, pxs-av]
 
 permissions:
   contents: read
